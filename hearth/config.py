@@ -1,0 +1,57 @@
+"""Settings, read from the environment and an optional .env file in the project root."""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_dotenv(path: Path) -> None:
+    if not path.exists():
+        return
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+@dataclass(frozen=True)
+class Calendar:
+    label: str
+    url: str
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str
+    port: int
+    tz: ZoneInfo
+    db_path: Path
+    calendars: list[Calendar] = field(default_factory=list)
+
+
+def parse_calendars(value: str) -> list[Calendar]:
+    calendars = []
+    for chunk in value.split(";"):
+        if "=" not in chunk:
+            continue
+        label, url = chunk.split("=", 1)
+        if label.strip() and url.strip():
+            calendars.append(Calendar(label.strip(), url.strip()))
+    return calendars
+
+
+def load_settings() -> Settings:
+    _load_dotenv(ROOT / ".env")
+    db = Path(os.environ.get("HEARTH_DB", "data/hearth.db"))
+    return Settings(
+        host=os.environ.get("HEARTH_HOST", "0.0.0.0"),
+        port=int(os.environ.get("HEARTH_PORT", "8787")),
+        tz=ZoneInfo(os.environ.get("HEARTH_TZ", "Europe/Lisbon")),
+        db_path=db if db.is_absolute() else ROOT / db,
+        calendars=parse_calendars(os.environ.get("HEARTH_CALENDARS", "")),
+    )

@@ -1,0 +1,103 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from hearth.app import create_app
+from hearth.calendar import CalendarFeed, parse_events
+from hearth.config import Settings, parse_calendars
+from hearth.db import Store
+
+TZ = ZoneInfo("Europe/Lisbon")
+
+
+@pytest.fixture
+def client(tmp_path):
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db")
+    return TestClient(create_app(settings, Store(settings.db_path), CalendarFeed([], TZ)))
+
+
+def test_chore_lifecycle_with_members(client):
+    wife = client.post("/api/members", json={"name": "Amani", "color": "#5fa8d3"}).json()
+    r = client.post("/api/rhythms", json={"name": "Bins", "every": 7, "owner": wife["id"]}).json()
+    assert r["last"] is None and r["owner"] == wife["id"]
+
+    done = client.patch(f"/api/rhythms/{r['id']}", json={"last": "2026-10-29", "last_by": wife["id"]}).json()
+    assert done["last"] == "2026-10-29" and done["last_by"] == wife["id"]
+
+    # Undo sends explicit nulls; they must clear the fields, not be ignored.
+    undone = client.patch(f"/api/rhythms/{r['id']}", json={"last": None, "last_by": None}).json()
+    assert undone["last"] is None and undone["last_by"] is None
+
+    # Removing a person keeps their chores, now open to anyone.
+    client.delete(f"/api/members/{wife['id']}")
+    assert client.get("/api/state").json()["rhythms"][0]["owner"] is None
+
+
+def test_restore_rhythm_keeps_id(client):
+    r = client.post("/api/rhythms", json={"name": "Sheets", "every": 7}).json()
+    client.delete(f"/api/rhythms/{r['id']}")
+    back = client.post("/api/rhythms", json={"id": r["id"], "name": "Sheets", "every": 7, "last": "2026-10-20"}).json()
+    assert back["id"] == r["id"] and back["last"] == "2026-10-20"
+
+
+def test_items_and_clear_done(client):
+    a = client.post("/api/items", json={"text": "Milk"}).json()
+    client.post("/api/items", json={"text": "Bin bags"})
+    client.patch(f"/api/items/{a['id']}", json={"done": True})
+    assert client.post("/api/items/clear-done").json() == {"cleared": 1}
+    assert [i["text"] for i in client.get("/api/state").json()["items"]] == ["Bin bags"]
+
+
+def test_rejects_bad_input(client):
+    assert client.post("/api/rhythms", json={"name": "x", "every": 0}).status_code == 422
+    assert client.patch("/api/rhythms/nope", json={"every": 3}).status_code == 404
+    assert client.post("/api/members", json={"name": "A", "color": "red"}).status_code == 422
+
+
+def test_calendar_unconfigured(client):
+    assert client.get("/api/calendar").json()["configured"] is False
+
+
+ICS = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:standup
+DTSTART:20261026T090000Z
+DTEND:20261026T091500Z
+RRULE:FREQ=DAILY
+SUMMARY:Standup
+X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij
+END:VEVENT
+BEGIN:VEVENT
+UID:trip
+DTSTART;VALUE=DATE:20261031
+DTEND;VALUE=DATE:20261102
+SUMMARY:Weekend away
+LOCATION:Sintra
+END:VEVENT
+BEGIN:VEVENT
+UID:old
+DTSTART:20261001T100000Z
+DTEND:20261001T110000Z
+SUMMARY:Long ago
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def test_parse_events_expands_recurrence_and_all_day():
+    now = datetime(2026, 10, 29, 18, 0, tzinfo=TZ)
+    events = parse_events(ICS, "Christian", TZ, now)
+    standups = [e for e in events if e["title"] == "Standup"]
+    assert len(standups) == 8  # today plus the next seven days
+    assert standups[0]["start"].startswith("2026-10-29T09:00") and standups[0]["join"].startswith("https://meet.google.com/")
+    trip = next(e for e in events if e["title"] == "Weekend away")
+    assert trip["allDay"] and trip["start"] == "2026-10-31" and trip["where"] == "Sintra"
+    assert not any(e["title"] == "Long ago" for e in events)
+
+
+def test_parse_calendars():
+    cals = parse_calendars("Christian=https://a/x.ics; Family=https://b/y.ics;broken")
+    assert [(c.label, c.url) for c in cals] == [("Christian", "https://a/x.ics"), ("Family", "https://b/y.ics")]

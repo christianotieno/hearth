@@ -1,0 +1,11 @@
+{
+  "rhythms": [
+    {"id": "fridge", "name": "Clear out the fridge", "every": 14, "last": "2026-10-29"},
+    {"id": "laundry", "name": "Laundry", "every": 5, "last": "2026-10-29"},
+    {"id": "plants", "name": "Water the plants", "every": 4, "last": "2026-10-29"},
+    {"id": "sheets", "name": "Change the bedsheets", "every": 7, "last": "2026-10-29"}
+  ],
+  "items": [
+    {"id": "1yrccq179uvsbnurth11", "text": "Milk", "done": false, "at": 1793299568238}
+  ]
+}

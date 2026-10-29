@@ -1,0 +1,118 @@
+"""SQLite storage for household members, standing orders (rhythms) and the supply list."""
+
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS members (
+    id      TEXT PRIMARY KEY,
+    name    TEXT NOT NULL,
+    color   TEXT NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rhythms (
+    id      TEXT PRIMARY KEY,
+    name    TEXT NOT NULL,
+    every   INTEGER NOT NULL CHECK (every BETWEEN 1 AND 365),
+    last    TEXT,               -- YYYY-MM-DD the job was last done
+    owner   TEXT,               -- member id, NULL = anyone
+    last_by TEXT,               -- member id who last did it
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+    id   TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    at   INTEGER NOT NULL,      -- ms since epoch, list order
+    by   TEXT                   -- member id who added it
+);
+"""
+
+TABLES = {
+    "members": ("name", "color"),
+    "rhythms": ("name", "every", "last", "owner", "last_by"),
+    "items": ("text", "done", "by"),
+}
+
+
+def new_id() -> str:
+    return secrets.token_urlsafe(9)
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+class Store:
+    def __init__(self, path: Path | str):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.executescript(SCHEMA)
+        self._lock = threading.Lock()
+
+    def _rows(self, sql: str, args=()) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(sql, args).fetchall()]
+
+    def _write(self, sql: str, args=()) -> int:
+        with self._lock, self._conn:
+            return self._conn.execute(sql, args).rowcount
+
+    def snapshot(self) -> dict:
+        items = self._rows("SELECT * FROM items ORDER BY at")
+        for item in items:
+            item["done"] = bool(item["done"])
+        return {
+            "members": self._rows("SELECT * FROM members ORDER BY created"),
+            "rhythms": self._rows("SELECT * FROM rhythms ORDER BY created"),
+            "items": items,
+        }
+
+    def get(self, table: str, row_id: str) -> dict | None:
+        rows = self._rows(f"SELECT * FROM {table} WHERE id = ?", (row_id,))
+        return rows[0] if rows else None
+
+    def add_member(self, name: str, color: str, row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "name": name, "color": color, "created": now_ms()}
+        self._write("INSERT INTO members (id, name, color, created) VALUES (:id, :name, :color, :created)", row)
+        return row
+
+    def add_rhythm(self, name: str, every: int, last: str | None = None, owner: str | None = None,
+                   last_by: str | None = None, row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "name": name, "every": every, "last": last,
+               "owner": owner, "last_by": last_by, "created": now_ms()}
+        self._write(
+            "INSERT OR REPLACE INTO rhythms (id, name, every, last, owner, last_by, created) "
+            "VALUES (:id, :name, :every, :last, :owner, :last_by, :created)", row)
+        return row
+
+    def add_item(self, text: str, by: str | None = None, done: bool = False, at: int | None = None,
+                 row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "text": text, "done": done, "at": at or now_ms(), "by": by}
+        self._write("INSERT OR REPLACE INTO items (id, text, done, at, by) VALUES (:id, :text, :done, :at, :by)", row)
+        return row
+
+    def update(self, table: str, row_id: str, fields: dict) -> dict | None:
+        fields = {k: v for k, v in fields.items() if k in TABLES[table]}
+        if fields:
+            sets = ", ".join(f"{k} = :{k}" for k in fields)
+            if not self._write(f"UPDATE {table} SET {sets} WHERE id = :id", {**fields, "id": row_id}):
+                return None
+        return self.get(table, row_id)
+
+    def delete(self, table: str, row_id: str) -> bool:
+        if table == "members":
+            # Chores and items keep working when someone is removed.
+            self._write("UPDATE rhythms SET owner = NULL WHERE owner = ?", (row_id,))
+            self._write("UPDATE rhythms SET last_by = NULL WHERE last_by = ?", (row_id,))
+            self._write("UPDATE items SET by = NULL WHERE by = ?", (row_id,))
+        return self._write(f"DELETE FROM {table} WHERE id = ?", (row_id,)) > 0
+
+    def clear_done_items(self) -> int:
+        return self._write("DELETE FROM items WHERE done = 1")

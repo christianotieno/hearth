@@ -53,6 +53,19 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 - **iPhone / iPad:** open it in Safari → Share → **Add to Home Screen**.
 - **Mac:** Safari → File → **Add to Dock**.
 
+## Desktop theme
+
+`./scripts/install-desktop.sh http://<mac-mini-address>:8787` gives any Mac that uses Hearth the same look:
+
+- **macOS:** dark mode, an orange accent with a copper highlight, and a wallpaper drawn to the screen's resolution.
+- **iTerm2:** a "Hearth" profile, set as the default. It inherits your Default profile's font and changes only the colours.
+- **Shell:** sources `desktop/hearth.zsh` from `~/.zshrc`, which recolours p10k, bat and fzf to the terminal palette.
+- **Übersicht:** installs Übersicht, the Michroma and Barlow fonts, and a desktop widget showing the clock, the counts, the next events and the standing orders. It refreshes every 15 seconds.
+
+If the mini's `.local` name doesn't resolve, use its IP address. To change the address later, edit `~/.config/hearth/url`.
+
+Remove it with `./scripts/install-desktop.sh --uninstall`.
+
 ## Moving data
 
 `scripts/import_export.py <file.json>` loads chores and supply items from a JSON export. `data/claude-export.json` holds the data from the first claude.ai version.
@@ -67,3 +80,5 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 | `hearth/static/` | The page (HTML/CSS/JS, no build step) and app icons |
 | `scripts/install-macos.sh` | Background service install |
 | `deploy/com.hearth.server.plist` | Service definition template |
+| `desktop/` | Wallpaper renderer, iTerm2 profile, shell colours and Übersicht widget |
+| `scripts/install-desktop.sh` | Desktop theme install |

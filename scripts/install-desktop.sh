@@ -1,0 +1,84 @@
+#!/bin/zsh
+# Dresses a Mac in Hearth's theme: dark mode, copper accent, wallpaper, an iTerm2 "Hearth" profile,
+# shell colours (p10k, bat, fzf) and an Übersicht desktop widget that reads the household's Hearth.
+# Run on any Mac that uses Hearth:  ./scripts/install-desktop.sh http://<mac-mini-address>:8787
+# Remove with:                       ./scripts/install-desktop.sh --uninstall
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONF="$HOME/.config/hearth"
+DYN="$HOME/Library/Application Support/iTerm2/DynamicProfiles"
+WIDGETS="$HOME/Library/Application Support/Übersicht/widgets"
+GUID="6E6F5C2A-1E2B-4F3B-9C8A-48454152544D"
+MARK="# hearth-desktop"
+SOURCE_LINE="[[ -f '$ROOT/desktop/hearth.zsh' ]] && source '$ROOT/desktop/hearth.zsh'  $MARK"
+
+if [[ "${1:-}" == "--uninstall" ]]; then
+  [[ -f ~/.zshrc ]] && sed -i '' "/$MARK\$/d" ~/.zshrc
+  rm -f "$DYN/hearth.json"
+  rm -f "$WIDGETS/hearth.widget"
+  if [[ -f "$CONF/iterm-default-guid" ]]; then
+    defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string "$(cat "$CONF/iterm-default-guid")"
+  fi
+  defaults delete -g AppleAccentColor 2>/dev/null || true
+  defaults delete -g AppleHighlightColor 2>/dev/null || true
+  STORE="$HOME/Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+  if [[ -f "$STORE.hearth-backup" ]]; then
+    mv "$STORE.hearth-backup" "$STORE" && killall WallpaperAgent 2>/dev/null || true
+  fi
+  echo "Hearth desktop theme removed."
+  echo "Übersicht and the fonts are still installed: brew uninstall --cask ubersicht font-michroma font-barlow font-barlow-semi-condensed"
+  exit 0
+fi
+
+URL="${1:-${HEARTH_URL:-}}"
+[[ -n "$URL" ]] || { echo "Usage: $0 http://<mac-mini-address>:8787"; exit 1; }
+URL="${URL%/}"
+curl -fsm 4 "$URL/api/state" >/dev/null || echo "Warning: no Hearth at $URL right now. The widget will keep trying."
+mkdir -p "$CONF"
+print -r -- "$URL" > "$CONF/url"
+
+echo "→ Fonts and Übersicht"
+command -v brew >/dev/null || { echo "Homebrew is required: https://brew.sh"; exit 1; }
+for cask in font-michroma font-barlow font-barlow-semi-condensed ubersicht; do
+  brew list --cask "$cask" &>/dev/null || brew install --cask "$cask"
+done
+
+echo "→ Appearance: dark mode, copper accent and highlight, wallpaper"
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
+defaults write -g AppleAccentColor -int 1                                # orange, the nearest system accent to copper
+defaults write -g AppleHighlightColor -string "0.886275 0.466667 0.239216 Other"  # copper #e2773d
+read W H <<<"$(system_profiler SPDisplaysDataType | awk '/Resolution:/ { print $2, $4; exit }')"
+swiftc -O -o "$CONF/wallpaper" "$ROOT/desktop/wallpaper.swift"
+# A new file name each time: macOS keeps showing a cached image if the path doesn't change.
+rm -f "$CONF"/wallpaper*.png
+WALL="$CONF/wallpaper-$(date +%s).png"
+"$CONF/wallpaper" "$WALL" "${W:-3456}" "${H:-2234}"
+python3 -I "$ROOT/desktop/set-wallpaper.py" "$WALL"   # every Space and display, not just the one showing
+
+echo "→ iTerm2 profile"
+mkdir -p "$DYN"
+ln -sf "$ROOT/desktop/iterm-hearth.json" "$DYN/hearth.json"
+current="$(defaults read com.googlecode.iterm2 "Default Bookmark Guid" 2>/dev/null || true)"
+[[ -n "$current" && "$current" != "$GUID" ]] && print -r -- "$current" > "$CONF/iterm-default-guid"
+defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string "$GUID"
+# Switch the sessions already open too: iTerm2 applies a profile it reads from its own output.
+if pgrep -xq iTerm2; then
+  for tty in $(osascript -e 'tell application "iTerm2" to get tty of every session of every tab of every window' | tr -d ','); do
+    [[ -w "$tty" ]] && printf '\e]1337;SetProfile=Hearth\a' > "$tty"
+  done
+fi
+
+echo "→ Shell colours"
+touch ~/.zshrc
+grep -q "$MARK\$" ~/.zshrc || print -r -- "$SOURCE_LINE" >> ~/.zshrc
+
+echo "→ Desktop widget"
+mkdir -p "$WIDGETS"
+ln -sfn "$ROOT/desktop/hearth.widget" "$WIDGETS/hearth.widget"
+osascript -e 'tell application "System Events" to if not (exists login item "Übersicht") then make login item at end with properties {path:"/Applications/Übersicht.app", hidden:true}' >/dev/null
+open -a "Übersicht"
+
+echo
+echo "Done. Quit and reopen iTerm2 so new windows open with the Hearth profile."
+print -r -- "To switch this tab now:  printf '\e]1337;SetProfile=Hearth\a' && exec zsh"

@@ -114,7 +114,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                router: Router | None = None, forecasts: Forecasts | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.db_path)
-    feed = feed or CalendarFeed(settings.calendars, settings.tz)
+    feed = feed or CalendarFeed(settings.calendars, settings.tz, settings.place)
     # Home set in Hearth (Set home on the map) wins over HEARTH_HOME, which defaults to central Porto.
     saved = store.get_pref("home")
     here = {"home": (saved["lat"], saved["lon"]) if saved else settings.home}
@@ -144,7 +144,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     @app.get("/api/state")
     def state():
-        return {**store.snapshot(), "tz": settings.tz.key}
+        return {**store.snapshot(), "tz": settings.tz.key, "place": settings.place}
 
     @app.post("/api/members", status_code=201)
     def add_member(body: MemberIn):

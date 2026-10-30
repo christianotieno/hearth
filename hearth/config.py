@@ -35,6 +35,7 @@ class Settings:
     home: tuple[float, float] = PORTO
     map_dir: Path = ROOT / "data" / "map"
     valhalla: str = "http://127.0.0.1:8002"
+    place: str = "Porto"  # shown on the page; the time zone alone would say Lisbon
     calendars: list[Calendar] = field(default_factory=list)
 
 
@@ -72,5 +73,6 @@ def load_settings() -> Settings:
         home=parse_home(os.environ.get("HEARTH_HOME", "")),
         map_dir=_path(os.environ.get("HEARTH_MAP_DIR", "data/map")),
         valhalla=os.environ.get("HEARTH_VALHALLA", "http://127.0.0.1:8002"),
+        place=os.environ.get("HEARTH_PLACE", "Porto").strip() or "Porto",
         calendars=parse_calendars(os.environ.get("HEARTH_CALENDARS", "")),
     )

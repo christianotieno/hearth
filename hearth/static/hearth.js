@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const DAY = 864e5;
 const PALETTE = ["#e2773d", "#5fa8d3", "#9b8cf2", "#6fbf73", "#e9a83a", "#e86a9a"];
-const state = { events: null, calendar: null, places: null, trips: null, route: null, weather: null, checks: [], openChecks: new Set(), members: [], rhythms: null, list: null, me: null, filter: "all" };
+const state = { events: null, calendar: null, places: null, trips: null, route: null, weather: null, checks: [], openChecks: new Set(), expanded: new Set(), members: [], rhythms: null, list: null, me: null, filter: "all" };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sod = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
@@ -15,7 +15,7 @@ const mil = d => `${pad(d.getHours())}${pad(d.getMinutes())}`;
 const isoWeek = d => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / DAY + 1) / 7); };
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const city = Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop().replace(/_/g, " ");
+let city = "Home";  // the server's HEARTH_PLACE (Porto); the time zone would say Lisbon
 /* NATO time-zone letter for the viewer's whole-hour UTC offset (Z = UTC, A–M east skipping J, N–Y west). */
 function zoneLetter(d) {
   const off = -d.getTimezoneOffset() / 60;
@@ -56,6 +56,7 @@ const chip = id => {
 async function loadState() {
   try {
     const s = await api("GET", "/api/state");
+    if (s.place) city = s.place;
     state.members = s.members; state.rhythms = s.rhythms; state.list = s.items; state.checks = s.checks || [];
     if (state.me && !member(state.me)) setMe(null);
     renderAll();
@@ -228,9 +229,87 @@ function dayName(d) {
   const n = dayDiff(new Date(), d), date = `${pad(d.getDate())} ${MON[d.getMonth()]}`;
   if (n === 0) return `<b>Today</b> / ${date}`;
   if (n === 1) return `<b>Tomorrow</b> / ${date}`;
-  return `<b>${esc(d.toLocaleDateString([], { weekday: "long" }))}</b> / ${date}`;
+  return `<b>${esc(d.toLocaleDateString([], { weekday: "long" }))}</b> / ${date}${n >= 7 ? ` · in ${until(sod(d) - sod(new Date()))}` : ""}`;
+}
+/* ---------- Sidebar month calendar ----------
+   Dots mark days with events (Hearth reads 60 days ahead); clicking one shows that day. */
+let mcOffset = 0;
+function renderMiniCal() {
+  const box = $("#mini-cal"); if (!box || !state.events) return;
+  const now = new Date(), first = new Date(now.getFullYear(), now.getMonth() + mcOffset, 1);
+  const counts = new Map();
+  for (const e of state.events) {
+    if (e.end <= sod(now)) continue;
+    // All-day events that span several days mark each of them.
+    for (let d = sod(e.start < now && e.allDay ? now : e.start); d < (e.allDay ? e.end : new Date(sod(e.start).getTime() + 1)); d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1))
+      counts.set(isoDay(d), (counts.get(isoDay(d)) || 0) + 1);
+  }
+  const lead = (first.getDay() + 6) % 7;  // weeks start on Monday
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(first.getFullYear(), first.getMonth(), 1 - lead + i), k = isoDay(d), n = counts.get(k) || 0;
+    if (i >= 35 && d.getMonth() !== first.getMonth()) break;
+    const cls = [d.getMonth() !== first.getMonth() && "out", k === isoDay(now) && "today", d < sod(now) && "past", n && "has"].filter(Boolean).join(" ");
+    const label = `${d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}${n ? `, ${plural(n, "event")}` : ""}`;
+    cells.push(n ? `<button type="button" class="${cls}" data-day="${k}" aria-label="${esc(label)}" title="${esc(label)}">${d.getDate()}<i></i></button>`
+                 : `<span class="${cls}" aria-hidden="true">${d.getDate()}</span>`);
+  }
+  box.innerHTML = `<div class="mc-head"><button type="button" data-mc="-1" aria-label="Previous month" ${mcOffset <= 0 ? "disabled" : ""}>‹</button>
+    <span class="label">${esc(first.toLocaleDateString([], { month: "long", year: "numeric" }))}</span>
+    <button type="button" data-mc="1" aria-label="Next month" ${mcOffset >= 2 ? "disabled" : ""}>›</button></div>
+    <div class="mc-grid">${["M", "T", "W", "T", "F", "S", "S"].map(d => `<span class="mc-wd">${d}</span>`).join("")}${cells.join("")}</div>`;
+}
+function showDay(k) {
+  const day = state.events.filter(e => isoDay(e.start) === k || (e.allDay && e.start <= parseDay(k) && e.end > parseDay(k)));
+  if (!day.length) return;
+  if (dayDiff(new Date(), parseDay(k)) < DETAIL_DAYS) return goTo(`#week .day[data-day="${k}"]`);
+  day.forEach(e => state.expanded.add(e.id));
+  state.showLater = true; renderWeek();
+  goTo(`#week .ev[data-i="${state.events.indexOf(day[0])}"]`);
+}
+$("#mini-cal").addEventListener("click", e => {
+  const nav = e.target.closest("[data-mc]");
+  if (nav) { mcOffset = Math.max(0, Math.min(2, mcOffset + +nav.dataset.mc)); return renderMiniCal(); }
+  const d = e.target.closest("button[data-day]"); if (d) showDay(d.dataset.day);
+});
+
+/* Opens an event's card wherever it is (folded under Coming up or not) and scrolls to it. */
+function showEvent(e) {
+  if (dayDiff(new Date(), e.start) >= DETAIL_DAYS) { state.expanded.add(e.id); state.showLater = true; renderWeek(); }
+  goTo(`#week .ev[data-i="${state.events.indexOf(e)}"]`);
 }
 function weekMessage(html) { $("#week").innerHTML = `<p class="note">${html}</p>`; }
+/* The next three days are shown in full; everything after is a compact "Coming up" list, one line
+   per event (repeats folded), that opens into the full card on click. */
+const DETAIL_DAYS = 3, COMPACT_SHOWN = 8;
+function evCard(e, now, many) {
+  const cls = !e.allDay && e.end <= now ? "past" : !e.allDay && e.start <= now ? "now" : "";
+  const time = e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`;
+  const tag = many ? `<span class="ev-cal">${esc(e.calendar)}</span>` : "";
+  const join = e.join && e.end > now ? `<a class="join" href="${esc(e.join)}" target="_blank" rel="noopener">Join ↗</a>` : "<span></span>";
+  return `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}${wxBit(e)}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? (state.places?.places[e.where] ? `<button type="button" class="ev-meta ev-place" data-where="${esc(e.where)}" data-event="${esc(e.id)}" title="Show on the map">◎ ${esc(e.where)}</button>` : `<div class="ev-meta">${esc(e.where)}</div>`) : ""}${leaveLine(e, now)}${!e.where && e.end > now && e.uid ? `<button type="button" class="ev-add" data-venue="${esc(e.id)}">+ Add venue</button>` : ""}${checklist(e)}</div>${join}</div>`;
+}
+function period(now, d) {
+  const n = dayDiff(now, d);
+  if (n < 7) return "Later this week";
+  if (n < 14) return "Next week";
+  return d.getMonth() === now.getMonth() ? `Later in ${d.toLocaleDateString([], { month: "long" })}` : d.toLocaleDateString([], { month: "long", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+function repeatWord(list) {
+  const gaps = list.slice(1).map((e, i) => dayDiff(list[i].start, e.start));
+  return gaps.length && gaps.every(g => g === 7) ? "weekly" : gaps.length && gaps.every(g => g === 1) ? "daily" : "repeats";
+}
+function compactRow(e, now, more) {
+  const n = state.events.indexOf(e), open = state.expanded.has(e.id);
+  const w = state.weather?.[e.id], left = checksLeft(e), placed = e.where && state.places?.places[e.where];
+  const marks = `${placed ? `<i title="Place known">◎</i>` : ""}${checksFor(e).length ? `<i class="${left ? "" : "ok"}" title="Checklist">${left ? `☐ ${left}` : "✓"}</i>` : ""}${w?.umbrella ? `<i class="wet" title="${esc(wxText(w))}">☂</i>` : ""}`;
+  const row = `<button type="button" class="up ${open ? "open" : ""}" data-expand="${n}" aria-expanded="${open}">
+    <span class="up-day">${esc(e.start.toLocaleDateString([], { weekday: "short" }))} <b>${e.start.getDate()}</b></span>
+    <span class="up-time">${e.allDay ? "All day" : hm(e.start)}</span>
+    <span class="up-title">${esc(e.title)}${more ? ` <small>· ${more}</small>` : ""}</span>
+    <span class="up-marks">${marks}</span></button>`;
+  return open ? row + `<div class="up-card">${evCard(e, now, true)}</div>` : row;
+}
 function renderWeek() {
   const cal = state.calendar;
   if (!cal) return;
@@ -240,34 +319,46 @@ function renderWeek() {
   }
   if (!state.events) return;
   const now = new Date();
-  const evs = state.events.filter(e => e.allDay ? e.end > sod(now) : e.end > sod(now));
+  const evs = state.events.filter(e => e.end > sod(now));
   const many = new Set(state.events.map(e => e.calendar)).size > 1;
+  const soon = evs.filter(e => dayDiff(now, e.start) < DETAIL_DAYS), rest = evs.filter(e => dayDiff(now, e.start) >= DETAIL_DAYS);
   let html = "";
-  if (!evs.length) html = `<p class="note">Nothing on the calendar for the next seven days.</p>`;
-  else {
-    const next = evs.find(e => !e.allDay && e.start > now);
-    const live = evs.find(e => !e.allDay && e.start <= now && e.end > now);
-    if (live) html += `<div class="next-up"><span class="k">LIVE</span><span class="label">In progress / until ${hm(live.end)}</span><span>${esc(live.title)}</span></div>`;
-    else if (next) html += `<div class="next-up"><span class="k">T-${esc(until(next.start - now).toUpperCase())}</span><span class="label">Next up / ${hm(next.start)}</span><span>${esc(next.title)}</span></div>`;
-    const groups = new Map();
-    for (const e of evs) { const k = isoDay(e.allDay && e.start < now ? now : e.start); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
-    for (const [k, list] of groups) {
-      html += `<div class="day"><div class="day-label label">${dayName(parseDay(k))}</div>`;
-      for (const e of list) {
-        const cls = !e.allDay && e.end <= now ? "past" : !e.allDay && e.start <= now ? "now" : "";
-        const time = e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`;
-        const tag = many ? `<span class="ev-cal">${esc(e.calendar)}</span>` : "";
-        const join = e.join && e.end > now ? `<a class="join" href="${esc(e.join)}" target="_blank" rel="noopener">Join ↗</a>` : "<span></span>";
-        html += `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}${wxBit(e)}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? (state.places?.places[e.where] ? `<button type="button" class="ev-meta ev-place" data-where="${esc(e.where)}" data-event="${esc(e.id)}" title="Show on the map">◎ ${esc(e.where)}</button>` : `<div class="ev-meta">${esc(e.where)}</div>`) : ""}${leaveLine(e, now)}${!e.where && e.end > now && e.uid ? `<button type="button" class="ev-add" data-venue="${esc(e.id)}">+ Add venue</button>` : ""}${checklist(e)}</div>${join}</div>`;
-      }
-      html += `</div>`;
+  const next = evs.find(e => !e.allDay && e.start > now);
+  const live = evs.find(e => !e.allDay && e.start <= now && e.end > now);
+  if (live) html += `<div class="next-up"><span class="k">LIVE</span><span class="label">In progress / until ${hm(live.end)}</span><span>${esc(live.title)}</span></div>`;
+  else if (next) html += `<div class="next-up"><span class="k">T-${esc(until(next.start - now).toUpperCase())}</span><span class="label">Next up / ${dayDiff(now, next.start) ? `${esc(next.start.toLocaleDateString([], { weekday: "short" }))} ` : ""}${hm(next.start)}</span><span>${esc(next.title)}</span></div>`;
+
+  const groups = new Map();
+  for (const e of soon) { const k = isoDay(e.allDay && e.start < now ? now : e.start); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+  if (!soon.length) html += `<p class="note">Nothing in the next ${DETAIL_DAYS} days.</p>`;
+  for (const [k, list] of groups) html += `<div class="day" data-day="${k}"><div class="day-label label">${dayName(parseDay(k))}</div>${list.map(e => evCard(e, now, many)).join("")}</div>`;
+
+  // Coming up: one line per event; a repeating event shows once, with how many more follow.
+  const seen = new Set(), rows = [];
+  for (const e of rest) {
+    if (e.uid && seen.has(e.uid) && !state.expanded.has(e.id)) continue;
+    const repeats = rest.filter(x => x.uid && x.uid === e.uid && x.start > e.start);
+    if (e.uid) seen.add(e.uid);
+    rows.push({ e, more: repeats.length ? `${repeatWord([e, ...repeats])}, ${repeats.length} more` : "" });
+  }
+  if (rows.length) {
+    html += `<div class="coming"><div class="coming-head"><span class="label">Coming up</span><span class="hint">${plural(rest.length, "event")} in the next ${Math.round((rest[rest.length - 1].start - sod(now)) / (7 * DAY)) || 1} weeks</span></div>`;
+    const shown = state.showLater ? rows : rows.slice(0, COMPACT_SHOWN);
+    let last = "";
+    for (const r of shown) {
+      const p = period(now, r.e.start);
+      if (p !== last) { html += `<div class="up-period label">${esc(p)}</div>`; last = p; }
+      html += compactRow(r.e, now, r.more);
     }
+    if (rows.length > COMPACT_SHOWN) html += `<button type="button" class="later-toggle" aria-expanded="${state.showLater}">${state.showLater ? "Show fewer" : `Show all ${rows.length}`}<span class="chev">${state.showLater ? "▴" : "▾"}</span></button>`;
+    html += `</div>`;
   }
   if (cal.errors?.length) html += `<p class="stale">Couldn't refresh ${esc(cal.errors.join(", "))}.${cal.stale ? " Showing the last update." : ""}</p>`;
   // Live updates redraw the week; keep whatever was being typed into a checklist.
   const typing = document.activeElement?.closest?.("#week .chk-add input");
   const keep = typing && { id: typing.id, value: typing.value, at: typing.selectionStart };
   $("#week").innerHTML = html;
+  renderMiniCal();
   if (keep && document.getElementById(keep.id)) { const el = document.getElementById(keep.id); el.value = keep.value; el.focus(); el.setSelectionRange(keep.at, keep.at); }
 }
 async function loadCalendar(refresh = false) {
@@ -283,6 +374,9 @@ async function loadCalendar(refresh = false) {
   }
 }
 $("#week").addEventListener("click", e => {
+  if (e.target.closest(".later-toggle")) { state.showLater = !state.showLater; store.set("hearth.later", state.showLater ? "1" : null); return renderWeek(); }
+  const up = e.target.closest(".up[data-expand]");
+  if (up) { const id = state.events[+up.dataset.expand].id; state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id); return renderWeek(); }
   if (e.target.closest(".ev-checks, .ev-chk")) return checkClick(e);
   const b = e.target.closest(".ev-place, .ev-leave, .ev-add"); if (!b) return;
   if (b.dataset.venue) return openVenue(b.dataset.venue);
@@ -832,7 +926,7 @@ function finderEntries(q) {
   if (state.events) state.events.forEach((e, n) => {
     if (e.end <= now) return;
     const day = dayDiff(now, e.start) <= 0 ? "Today" : dayDiff(now, e.start) === 1 ? "Tomorrow" : e.start.toLocaleDateString([], { weekday: "long" });
-    out.push({ kind: "Event", text: e.title, sub: `${day} · ${e.allDay ? "All day" : hm(e.start)}`, run: () => goTo(`#week .ev[data-i="${n}"]`) });
+    out.push({ kind: "Event", text: e.title, sub: `${day} · ${e.allDay ? "All day" : hm(e.start)}`, run: () => showEvent(e) });
   });
   const acts = [
     ["Add order", () => goToForm("orders", "rh-name")],
@@ -899,6 +993,7 @@ document.addEventListener("keydown", e => {
 /* ---------- Boot ---------- */
 state.me = store.get("hearth.me");
 state.filter = store.get("hearth.filter") === "mine" ? "mine" : "all";
+state.showLater = store.get("hearth.later") === "1";
 document.querySelectorAll("[data-filter]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.filter === state.filter)));
 renderHeader();
 requestAnimationFrame(tick);

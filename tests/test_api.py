@@ -90,7 +90,7 @@ END:VCALENDAR
 
 def test_parse_events_expands_recurrence_and_all_day():
     now = datetime(2026, 10, 29, 18, 0, tzinfo=TZ)
-    events = parse_events(ICS, "Christian", TZ, now)
+    events = parse_events(ICS, "Christian", TZ, now, days=7)
     standups = [e for e in events if e["title"] == "Standup"]
     assert len(standups) == 8  # today plus the next seven days
     assert standups[0]["start"].startswith("2026-10-29T09:00") and standups[0]["join"].startswith("https://meet.google.com/")
@@ -313,3 +313,39 @@ def test_home_set_in_hearth_moves_routes(tmp_path):
 
     client.delete("/api/home")
     assert client.get("/api/home").json()["set"] is False and router.home == (41.1496, -8.6109)
+
+
+def test_events_read_sixty_days_ahead_and_multiline_locations():
+    from hearth.places import queries
+
+    now = datetime(2026, 10, 29, 18, 0, tzinfo=TZ)
+    standups = [e for e in parse_events(ICS, "Christian", TZ, now) if e["title"] == "Standup"]
+    assert standups[-1]["start"].startswith("2026-12-28")  # today plus the next 60 days
+    assert queries("rua de fernandes tomás\nPorto\nPortugal") == ["rua de fernandes tomás, Porto, Portugal", "Porto, Portugal"]
+
+
+def test_dedupe_merges_shared_events_and_drops_invitation_copies():
+    from hearth.calendar import dedupe
+
+    base = {"allDay": False, "end": "2026-12-14T12:01:00+00:00", "where": "", "join": ""}
+    events = [
+        {**base, "id": "1", "uid": "gabby", "start": "2026-12-14T11:01:00+00:00", "title": "Gabby’s appointment ", "calendar": "Christian"},
+        {**base, "id": "2", "uid": "copy", "start": "2026-12-14T11:01:00+00:00", "title": "Invitation: Gabby’s appointment  @ Mon 14 Dec 2026 11:01am", "calendar": "Christian"},
+        {**base, "id": "3", "uid": "gabby", "start": "2026-12-14T11:01:00+00:00", "title": "Gabby’s appointment ", "calendar": "Family", "where": "Clinic"},
+        {**base, "id": "4", "uid": "other", "start": "2026-12-15T09:00:00+00:00", "title": "Invitation: Lunch @ Tue", "calendar": "Christian"},
+    ]
+    out = dedupe(events)
+    assert [(e["id"], e["calendar"], e["where"]) for e in out] == [("1", "Christian · Family", "Clinic"), ("4", "Christian", "")]
+
+    xmas = {**base, "allDay": True, "start": "2026-12-25", "end": "2026-12-26", "title": "Christmas Day"}
+    out = dedupe([{**xmas, "id": "k", "uid": "k", "calendar": "Kenya"}, {**xmas, "id": "p", "uid": "p", "calendar": "Portugal"}])
+    assert [(e["id"], e["calendar"]) for e in out] == [("k", "Kenya · Portugal")]
+
+
+def test_local_holiday_for_the_place():
+    from hearth.calendar import local_holidays
+
+    june = local_holidays("Porto", TZ, datetime(2027, 5, 1, tzinfo=TZ))
+    assert [(e["start"], e["title"], e["calendar"]) for e in june] == [("2027-06-24", "São João (Porto holiday)", "Portugal")]
+    assert local_holidays("Porto", TZ, datetime(2026, 10, 30, tzinfo=TZ)) == []  # not within 60 days
+    assert local_holidays("Faro", TZ, datetime(2027, 5, 1, tzinfo=TZ)) == []

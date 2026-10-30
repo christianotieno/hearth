@@ -24,7 +24,8 @@ def place_key(where: str) -> str:
 
 def queries(where: str) -> list[str]:
     """The full text first, then without the leading part, which is often a venue name Nominatim doesn't know."""
-    text = " ".join(where.split())
+    # Locations typed on several lines ("street / town / country") are address parts.
+    text = " ".join(", ".join(line.strip() for line in where.splitlines() if line.strip()).split())
     parts = [p.strip() for p in text.split(",") if p.strip()]
     out = [text]
     if len(parts) > 2:

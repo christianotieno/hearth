@@ -32,6 +32,7 @@
     <a href="#orders"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l2.5 2"/></svg>Standing orders<span class="count" id="nav-orders"></span></a>
     <a href="#supply"><svg viewBox="0 0 16 16"><path d="M1.5 2.5h2l1.6 8h7.4l1.5-5.5H4.3"/><circle cx="6" cy="13.5" r="1"/><circle cx="12" cy="13.5" r="1"/></svg>Supply run<span class="count" id="nav-supply"></span></a>
   </nav>
+  <div class="mini-cal" id="mini-cal" aria-label="Month calendar"></div>
   <div class="side-foot">
     <span class="unit">HOME HRTH-01</span>
     <div class="me-row" id="me-row"><span id="me-chip"></span><button type="button" id="switch">Switch</button></div>
@@ -60,12 +61,12 @@
     <div class="grid">
       <div class="col">
         <section class="panel" id="ops" aria-labelledby="week-h">
-          <div class="panel-head"><div><span class="label">Hearth / Calendar</span><h2 id="week-h">Ops / Schedule.</h2><p class="panel-sub">Next seven days</p></div><span class="hint" id="week-hint"></span></div>
+          <div class="panel-head"><div><span class="label">Hearth / Calendar</span><h2 id="week-h">Ops / Schedule.</h2><p class="panel-sub">This week, then later</p></div><span class="hint" id="week-hint"></span></div>
           <div id="week"><p class="note">Loading your calendar…</p></div>
         </section>
 
         <section class="panel" id="map" aria-labelledby="map-h">
-          <div class="panel-head"><div><span class="label">Hearth / Map</span><h2 id="map-h">Ops / Map.</h2><p class="panel-sub">Where this week happens</p></div><div class="map-head-r"><span class="hint" id="map-hint"></span><button type="button" class="linkish hint" id="map-home">Set home</button></div></div>
+          <div class="panel-head"><div><span class="label">Hearth / Map</span><h2 id="map-h">Ops / Map.</h2><p class="panel-sub">Where your coming events are</p></div><div class="map-head-r"><span class="hint" id="map-hint"></span><button type="button" class="linkish hint" id="map-home">Set home</button></div></div>
           <div class="map-view" id="map-view" role="region" aria-label="Map of this week's event locations"></div>
           <div class="directions" id="directions" hidden aria-live="polite">
             <div class="dir-head">

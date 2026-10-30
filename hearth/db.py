@@ -42,6 +42,20 @@ CREATE TABLE IF NOT EXISTS checks_done (
     by       TEXT,              -- member id who ticked it
     PRIMARY KEY (check_id, event)
 );
+CREATE TABLE IF NOT EXISTS health (
+    metric TEXT NOT NULL,       -- Apple Health name, e.g. 'resting_heart_rate', 'sleep_analysis'
+    day    TEXT NOT NULL,       -- YYYY-MM-DD (for sleep: the morning you woke up)
+    value  REAL NOT NULL,       -- in standard units: kcal, km, kg, hours, ms, count/min
+    extra  TEXT NOT NULL DEFAULT '{}',  -- JSON: sleep stages, heart-rate min/max
+    PRIMARY KEY (metric, day)
+);
+CREATE TABLE IF NOT EXISTS metrics (
+    source TEXT NOT NULL,       -- 'github', 'x', 'instagram', 'linkedin'
+    key    TEXT NOT NULL,       -- 'followers', 'stars', 'connections'
+    day    TEXT NOT NULL,       -- YYYY-MM-DD; the day's last reading wins
+    value  REAL NOT NULL,
+    PRIMARY KEY (source, key, day)
+);
 CREATE TABLE IF NOT EXISTS prefs (
     key   TEXT PRIMARY KEY,     -- e.g. 'home'
     value TEXT NOT NULL         -- JSON
@@ -185,6 +199,30 @@ class Store:
             self._write("DELETE FROM prefs WHERE key = ?", (key,))
         else:
             self._write("INSERT OR REPLACE INTO prefs (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+
+    def record_metric(self, source: str, key: str, value: float, day: str | None = None) -> None:
+        self._write("INSERT OR REPLACE INTO metrics (source, key, day, value) VALUES (?, ?, ?, ?)",
+                    (source, key, day or time.strftime("%Y-%m-%d"), value))
+
+    def add_metric(self, source: str, key: str, delta: float, day: str | None = None) -> None:
+        """Adds to the day's running total (daily download and upload)."""
+        self._write("INSERT INTO metrics (source, key, day, value) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT (source, key, day) DO UPDATE SET value = value + excluded.value",
+                    (source, key, day or time.strftime("%Y-%m-%d"), delta))
+
+    def metric_series(self, source: str, key: str, since: str) -> list[list]:
+        rows = self._rows("SELECT day, value FROM metrics WHERE source = ? AND key = ? AND day >= ? ORDER BY day", (source, key, since))
+        return [[r["day"], r["value"]] for r in rows]
+
+    def put_health(self, metric: str, day: str, value: float, extra: dict) -> None:
+        self._write("INSERT OR REPLACE INTO health (metric, day, value, extra) VALUES (?, ?, ?, ?)",
+                    (metric, day, value, json.dumps(extra, separators=(",", ":"))))
+
+    def health_series(self, since: str) -> dict[str, list]:
+        out: dict[str, list] = {}
+        for r in self._rows("SELECT * FROM health WHERE day >= ? ORDER BY day", (since,)):
+            out.setdefault(r["metric"], []).append([r["day"], r["value"], json.loads(r["extra"])])
+        return out
 
     def get_place(self, key: str) -> dict | None:
         rows = self._rows("SELECT * FROM places WHERE key = ?", (key,))

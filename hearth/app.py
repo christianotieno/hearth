@@ -2,17 +2,22 @@
 
 import asyncio
 import json
+import secrets as tokens
+import subprocess
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from urllib.parse import quote
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
+from .control import ControlRoom
 from .db import Store
 from .places import Geocoder, place_key
 from .routes import Router, leave_by, pick_mode
@@ -21,6 +26,36 @@ from .weather import Forecasts
 STATIC = Path(__file__).parent / "static"
 DATE = r"^\d{4}-\d{2}-\d{2}$"
 COLOR = r"^#[0-9a-fA-F]{6}$"
+LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def phone_urls(port: int) -> list[str]:
+    """Addresses an iPhone can reach this Mac at: its local name at home, its Tailscale name away."""
+    urls = []
+    try:
+        name = subprocess.run(["/usr/sbin/scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=3).stdout.strip()
+        if name:
+            urls.append(f"http://{name}.local:{port}/api/health/ingest")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for cli in ("/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+        try:
+            dns = json.loads(subprocess.run([cli, "status", "--json"], capture_output=True, text=True, timeout=3).stdout)["Self"]["DNSName"].rstrip(".")
+            urls.append(f"http://{dns}:{port}/api/health/ingest")
+            break
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+            continue
+    return urls
+
+
+def is_local(request: Request) -> bool:
+    return bool(request.client) and request.client.host in LOOPBACK
+
+
+def local_only(request: Request) -> None:
+    """The personal control room answers only to the Mac Hearth runs on. Others get a plain 404."""
+    if not is_local(request):
+        raise HTTPException(404, "Not Found")
 MAPS = ("region", "city")  # region: whole country, low detail; city: street detail around home
 
 
@@ -86,6 +121,11 @@ class VenueIn(BaseModel):
     lon: float = Field(ge=-180, le=180)
 
 
+class LinkedInIn(BaseModel):
+    followers: int | None = Field(default=None, ge=0, le=100_000_000)
+    connections: int | None = Field(default=None, ge=0, le=100_000)
+
+
 class HomeIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     address: str = Field(default="", max_length=300)
@@ -111,7 +151,8 @@ class Hub:
 
 def create_app(settings: Settings | None = None, store: Store | None = None,
                feed: CalendarFeed | None = None, geocoder: Geocoder | None = None,
-               router: Router | None = None, forecasts: Forecasts | None = None) -> FastAPI:
+               router: Router | None = None, forecasts: Forecasts | None = None,
+               control: ControlRoom | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.db_path)
     feed = feed or CalendarFeed(settings.calendars, settings.tz, settings.place)
@@ -123,8 +164,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     geocoder.home = here["home"]
     router.move_home(here["home"])
     forecasts = forecasts or Forecasts(settings.tz)
+    control = control or ControlRoom(settings, store)
+    control.phone_urls = phone_urls(settings.port)
     hub = Hub()
-    app = FastAPI(title="Hearth", docs_url="/api/docs", redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        sampler = asyncio.create_task(control.network.run_forever())  # router readings every minute
+        yield
+        sampler.cancel()
+
+    app = FastAPI(title="Hearth", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
 
     def changed(result, kind="state"):
         hub.publish(kind)
@@ -143,8 +193,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         return changed({"ok": True})
 
     @app.get("/api/state")
-    def state():
-        return {**store.snapshot(), "tz": settings.tz.key, "place": settings.place}
+    def state(request: Request):
+        return {**store.snapshot(), "tz": settings.tz.key, "place": settings.place, "local": is_local(request)}
 
     @app.post("/api/members", status_code=201)
     def add_member(body: MemberIn):
@@ -359,6 +409,81 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/control", dependencies=[Depends(local_only)])
+    async def control_room(refresh: bool = False):
+        return await control.snapshot(refresh)
+
+    @app.put("/api/control/linkedin", dependencies=[Depends(local_only)])
+    def set_linkedin(body: LinkedInIn):
+        return control.set_linkedin(body.followers, body.connections)
+
+    # Strava sign-in. Strava sends people back to the "localhost" callback domain set in your Strava app.
+    strava_callback = f"http://localhost:{settings.port}/control/strava/callback"
+
+    @app.get("/control/strava/connect", dependencies=[Depends(local_only)])
+    def strava_connect():
+        if not control.strava.configured:
+            raise HTTPException(400, "Add HEARTH_STRAVA_CLIENT_ID and HEARTH_STRAVA_CLIENT_SECRET to .env first")
+        return RedirectResponse(control.strava.authorize_url(strava_callback))
+
+    @app.get("/control/strava/callback", dependencies=[Depends(local_only)])
+    async def strava_done(code: str = "", state: str = "", scope: str = "", error: str = ""):
+        problem = "You cancelled on Strava's page." if error else ""
+        if not problem:
+            try:
+                await control.strava.finish(code, state, scope)
+            except ValueError as exc:
+                problem = str(exc)
+            except Exception:
+                problem = "Strava didn't accept the sign-in. Check the client secret in .env."
+        control.forget("strava")
+        return RedirectResponse(f"/control?strava={quote(problem) if problem else 'connected'}#fitness")
+
+    @app.post("/api/control/strava/disconnect", dependencies=[Depends(local_only)])
+    def strava_disconnect():
+        control.strava.disconnect()
+        control.forget("strava")
+        return {"ok": True}
+
+    @app.post("/api/health/ingest")
+    async def health_ingest(request: Request):
+        """Health Auto Export on the iPhone posts here over Wi-Fi or Tailscale. The key is the only gate."""
+        given = request.headers.get("x-hearth-key", "") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not settings.health_key or not tokens.compare_digest(given.encode(), settings.health_key.encode()):
+            raise HTTPException(401, "Wrong or missing X-Hearth-Key")
+        body = await request.body()
+        if len(body) > 64 * 1024 * 1024:
+            raise HTTPException(413, "Export too large; export fewer days at a time")
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            raise HTTPException(400, "Expected Health Auto Export's JSON format")
+        return control.health.ingest(payload)
+
+    @app.get("/api/control/messages/{source}/{item}", dependencies=[Depends(local_only)])
+    async def read_conversation(source: str, item: str):
+        """One conversation or email, opened from the control room. Read-only: nothing is marked as read."""
+        from .control import messages
+        try:
+            if source == "imessage" and item.isdigit():
+                return await asyncio.to_thread(messages.imessage_thread, int(item))
+            if source == "whatsapp" and item.isdigit():
+                return await asyncio.to_thread(messages.whatsapp_thread, int(item))
+            if source == "gmail" and settings.gmail_user:
+                return await asyncio.to_thread(messages.gmail_message, settings.gmail_user, settings.gmail_password, item)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        raise HTTPException(404, "No such conversation")
+
+    @app.get("/api/control/health/key", dependencies=[Depends(local_only)])
+    def health_key():
+        """Shown on request in the control room, to type into Health Auto Export."""
+        return {"key": settings.health_key}
+
+    @app.get("/control", dependencies=[Depends(local_only)])
+    def control_page():
+        return FileResponse(STATIC / "control.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/")
     def index():

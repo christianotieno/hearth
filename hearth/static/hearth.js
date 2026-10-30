@@ -57,6 +57,7 @@ async function loadState() {
   try {
     const s = await api("GET", "/api/state");
     if (s.place) city = s.place;
+    $("#nav-control").hidden = !s.local;  // the personal page only opens on the Mac Hearth runs on
     state.members = s.members; state.rhythms = s.rhythms; state.list = s.items; state.checks = s.checks || [];
     if (state.me && !member(state.me)) setMe(null);
     renderAll();

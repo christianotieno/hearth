@@ -349,3 +349,275 @@ def test_local_holiday_for_the_place():
     assert [(e["start"], e["title"], e["calendar"]) for e in june] == [("2027-06-24", "São João (Porto holiday)", "Portugal")]
     assert local_holidays("Porto", TZ, datetime(2026, 10, 30, tzinfo=TZ)) == []  # not within 60 days
     assert local_holidays("Faro", TZ, datetime(2027, 5, 1, tzinfo=TZ)) == []
+
+
+def control_app(tmp_path, monkeypatch, **settings_kw):
+    import httpx
+
+    from hearth.control import ControlRoom, messages
+
+    monkeypatch.setattr(messages, "imessage", lambda: {"status": "ok", "unread": 2, "items": []})
+    monkeypatch.setattr(messages, "whatsapp", lambda: {"status": "setup", "setup": "Install WhatsApp Desktop"})
+
+    def api(request):
+        if request.url.host == "api.x.com" and "/users/by/username/" in request.url.path:
+            return httpx.Response(200, json={"data": {"id": "1", "username": "chris", "public_metrics": {
+                "followers_count": 120, "following_count": 80, "tweet_count": 300}}})
+        if request.url.host == "api.x.com":
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(401)  # GitHub: no token in tests
+
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db", github_token="test",
+                        x_bearer="b", x_username="@chris", **settings_kw)
+    store = Store(settings.db_path)
+    control = ControlRoom(settings, store, transport=httpx.MockTransport(api))
+    return create_app(settings, store, FixedFeed([]), control=control), store
+
+
+def test_control_room_is_only_for_this_mac(tmp_path, monkeypatch):
+    app, _ = control_app(tmp_path, monkeypatch)
+    away = TestClient(app, client=("192.168.1.20", 50000))
+    for path in ("/control", "/api/control"):
+        assert away.get(path).status_code == 404
+    assert away.put("/api/control/linkedin", json={"followers": 1}).status_code == 404
+    assert away.get("/api/state").json()["local"] is False
+
+    here = TestClient(app, client=("127.0.0.1", 50000))
+    assert here.get("/api/state").json()["local"] is True
+    assert here.get("/control").status_code == 200
+
+
+def test_control_room_sources_and_history(tmp_path, monkeypatch):
+    app, store = control_app(tmp_path, monkeypatch)
+    here = TestClient(app, client=("127.0.0.1", 50000))
+    d = here.get("/api/control").json()
+    assert d["social"]["x"]["followers"] == 120 and d["social"]["x"]["handle"] == "chris"
+    assert d["messages"]["imessage"]["unread"] == 2 and d["messages"]["whatsapp"]["status"] == "setup"
+    assert d["messages"]["gmail"]["status"] == "setup"  # no app password configured
+    assert d["github"]["status"] == "error"  # GitHub said 401; the page shows why
+    assert d["social"]["linkedin"]["status"] == "setup"
+
+    here.put("/api/control/linkedin", json={"followers": 512, "connections": 400})
+    d = here.get("/api/control").json()
+    assert d["social"]["linkedin"]["manual"]["followers"] == 512
+    assert [v for _, v in d["history"]["linkedin.followers"]] == [512]
+    assert [v for _, v in d["history"]["x.followers"]] == [120]
+
+
+def test_github_streaks():
+    from hearth.control.github import streaks
+
+    days = [{"count": c} for c in (1, 1, 1, 0, 2, 3, 0)]  # today (last) has nothing yet
+    assert streaks(days) == {"current": 2, "longest": 3}
+    assert streaks([{"count": 0}, {"count": 0}]) == {"current": 0, "longest": 0}
+
+
+def test_attributed_body_text():
+    from hearth.control.messages import attributed_text
+
+    blob = b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+\x05Ol\xc3\xa1!\x86"
+    assert attributed_text(blob) == "Olá!"
+    long = b"NSString\x01\x94\x84\x01+\x81" + (300).to_bytes(2, "little") + b"a" * 300
+    assert attributed_text(long) == "a" * 300
+
+
+def test_aoc_years_and_leaderboard():
+    import asyncio
+    from datetime import timezone
+
+    import httpx
+
+    from hearth.control import aoc
+
+    assert aoc.event_year(datetime(2026, 10, 30, tzinfo=timezone.utc)) == 2025
+    assert aoc.event_year(datetime(2026, 12, 3, tzinfo=timezone.utc)) == 2026
+    assert aoc.puzzles(2025) == 12 and aoc.puzzles(2024) == 25
+    assert aoc.next_start(datetime(2026, 10, 30, tzinfo=timezone.utc)).isoformat() == "2026-12-01T05:00:00+00:00"
+
+    events = ('<div class="eventlist-event"><a href="/">[2026]</a> </div>'
+              '<div class="eventlist-event"><a href="/2025">[2025]</a> <span class="star-count"> 8*</span> <span class="quiet">/ 24*</span></div>'
+              '<div class="eventlist-event"><a href="/2024">[2024]</a> <span class="star-count">50*</span> <span class="quiet">/ 50*</span> '
+              '<a href="/2024/support" class="supporter-badge">(AoC++)</a></div>'
+              '<div class="eventlist-event"><a href="/2015">[2015]</a> </div> <p>Total stars: <span class="star-count">58*</span></article>')
+    assert aoc.stars_by_year(events) == {2026: {"stars": 0, "max": 24}, 2025: {"stars": 8, "max": 24},
+                                         2024: {"stars": 50, "max": 50}, 2015: {"stars": 0, "max": 50}}
+    assert aoc.board_number("123456-ab12cd34") == "123456" and aoc.board_number("123456") == "123456" and aoc.board_number("") == ""
+
+    year = aoc.event_year(datetime.now(timezone.utc))
+    board = {"members": {
+        "42": {"id": 42, "name": "Christian", "stars": 3, "local_score": 30, "completion_day_level": {"1": {"1": {}, "2": {}}, "2": {"1": {}}}},
+        "7": {"id": 7, "name": None, "stars": 4, "local_score": 40, "completion_day_level": {}}}}
+
+    def site(request):
+        assert request.headers["cookie"] == "session=abc" and "github.com/christianotieno/hearth" in request.headers["user-agent"]
+        if request.url.path == "/events":
+            return httpx.Response(200, text="[Log Out] " + events)
+        return httpx.Response(200, json=board, headers={"content-type": "application/json"})
+
+    d = asyncio.run(aoc.fetch("abc", "42-abcdef12", "", transport=httpx.MockTransport(site)))
+    assert d["status"] == "ok" and d["total"] == 58
+    assert d["me"]["rank"] == 2 and d["me"]["days"][:3] == [2, 1, 0] and len(d["me"]["days"]) == aoc.puzzles(year)
+    assert [m["name"] for m in d["board"]["top"]] == ["anonymous #7", "Christian"]
+    assert asyncio.run(aoc.fetch("", "", "", None))["status"] == "setup"
+
+
+def test_router_counters_wrap_and_rates(tmp_path):
+    import asyncio
+
+    from hearth.control import network
+
+    assert network.counter_delta(100, 4_294_967_200) == 196  # 32-bit counter wrapped
+
+    readings = iter([(1_000_000, 500_000), (8_500_000, 2_000_000)])
+
+    class Fake(network.Network):
+        async def sample(self):
+            rx, tx = next(readings)
+            prev = self.samples[-1] if self.samples else None
+            r = {"t": (prev["t"] + 60) if prev else 1_800_000_000.0, "rx": rx, "tx": tx, "status": "Connected", "uptime": 90000,
+                 "gateway": {"ms": 4.0, "jitter": .5, "loss": 0.0}, "internet": {"ms": 15.0, "jitter": 1.0, "loss": 0.0}, "public": {}, "devices": None}
+            if prev:
+                r["down_bps"] = network.counter_delta(rx, prev["rx"]) * 8 / 60
+                r["up_bps"] = network.counter_delta(tx, prev["tx"]) * 8 / 60
+                self.store.add_metric("router", "down", network.counter_delta(rx, prev["rx"]), day="2026-10-30")
+            self.samples.append(r)
+            self.last = r
+            return r
+
+    n = Fake(Store(tmp_path / "t.db"))
+    n.desc = {"model": "TP-Link Archer AX55"}
+    asyncio.run(n.sample()); asyncio.run(n.sample())
+    snap = n.snapshot("2026-10-01")
+    assert snap["status"] == "ok" and snap["down_bps"] == 1_000_000 and snap["router"] == "TP-Link Archer AX55"
+    assert snap["usage"]["down"] == [["2026-10-30", 7_500_000.0]] and len(snap["series"]) == 1
+
+
+def test_strava_connect_refresh_and_weeks(tmp_path, monkeypatch):
+    import time as clock
+    from datetime import timedelta
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    from hearth.control import ControlRoom, messages, strava
+
+    monkeypatch.setattr(messages, "imessage", lambda: {"status": "setup", "setup": ""})
+    monkeypatch.setattr(messages, "whatsapp", lambda: {"status": "setup", "setup": ""})
+    now = datetime.now()
+    tokens = []
+
+    def api(request):
+        if request.url.path == "/oauth/token":
+            form = parse_qs(request.content.decode())
+            tokens.append(form["grant_type"][0])
+            return httpx.Response(200, json={"access_token": f"a{len(tokens)}", "refresh_token": "r", "expires_at": int(clock.time()) + (10 if len(tokens) == 1 else 21600),
+                                             "athlete": {"id": 9}})
+        if request.url.host != "www.strava.com":
+            return httpx.Response(401)
+        assert request.headers["authorization"] == f"Bearer a{len(tokens)}"
+        if request.url.path == "/api/v3/athlete":
+            return httpx.Response(200, json={"id": 9, "firstname": "Christian", "lastname": "O"})
+        if request.url.path == "/api/v3/athletes/9/stats":
+            return httpx.Response(200, json={"ytd_run_totals": {"count": 40, "distance": 300000, "moving_time": 100000, "elevation_gain": 2000}})
+        return httpx.Response(200, json=[{"id": 1, "name": "Morning Run", "type": "Run", "sport_type": "Run", "distance": 10000, "moving_time": 3000,
+                                          "start_date": now.isoformat() + "Z", "start_date_local": now.isoformat() + "Z", "map": {"summary_polyline": "_p~iF~ps|U"}}])
+
+    settings = Settings(host="127.0.0.1", port=8787, tz=TZ, db_path=tmp_path / "t.db", strava_client_id="1", strava_client_secret="s")
+    store = Store(settings.db_path)
+    app = create_app(settings, store, FixedFeed([]), control=ControlRoom(settings, store, transport=httpx.MockTransport(api)))
+    here = TestClient(app, client=("127.0.0.1", 5000), follow_redirects=False)
+
+    assert here.get("/api/control").json()["fitness"]["connect"] is True
+    go = here.get("/control/strava/connect")
+    q = parse_qs(urlparse(go.headers["location"]).query)
+    assert q["redirect_uri"] == ["http://localhost:8787/control/strava/callback"] and q["scope"] == ["read,activity:read_all"]
+
+    bad = here.get("/control/strava/callback", params={"code": "c", "state": "forged", "scope": "read,activity:read_all"})
+    assert "expired" in bad.headers["location"] and tokens == []
+    done = here.get("/control/strava/callback", params={"code": "c", "state": q["state"][0], "scope": "read,activity:read_all"})
+    assert done.headers["location"] == "/control?strava=connected#fitness"
+    assert here.get("/control/strava/callback", params={"code": "c", "state": q["state"][0], "scope": "read"}).status_code == 307  # state used up
+
+    f = here.get("/api/control").json()["fitness"]  # the first token was about to expire, so it refreshes
+    assert tokens == ["authorization_code", "refresh_token"]
+    assert f["status"] == "ok" and f["totals"]["run"]["ytd"]["km"] == 300 and f["weeks"][-1]["km"] == 10 and f["recent"][0]["name"] == "Morning Run"
+    assert TestClient(app, client=("10.0.0.5", 5000)).get("/control/strava/connect").status_code == 404
+
+    weeks = strava.weekly([{"start_date_local": (now - timedelta(days=7)).isoformat(), "distance": 5000, "moving_time": 1500, "type": "Ride"}])
+    assert len(weeks) == 12 and weeks[-2]["by"] == {"Ride": 5.0}
+
+
+def test_health_auto_export_ingest(tmp_path, monkeypatch):
+    import httpx
+
+    from hearth.control import ControlRoom, messages
+
+    monkeypatch.setattr(messages, "imessage", lambda: {"status": "setup", "setup": ""})
+    monkeypatch.setattr(messages, "whatsapp", lambda: {"status": "setup", "setup": ""})
+    settings = Settings(host="127.0.0.1", port=8787, tz=TZ, db_path=tmp_path / "t.db", health_key="k" * 40)
+    store = Store(settings.db_path)
+    app = create_app(settings, store, FixedFeed([]), control=ControlRoom(settings, store, transport=httpx.MockTransport(lambda r: httpx.Response(401))))
+    phone = TestClient(app, client=("192.168.0.30", 5000))  # the iPhone on the Wi-Fi
+
+    export = {"data": {"metrics": [
+        {"name": "step_count", "units": "count", "data": [{"date": "2026-10-29 00:00:00 +0000", "qty": 9500, "source": "Garmin"}]},
+        {"name": "active_energy", "units": "kJ", "data": [{"date": "2026-10-29 00:00:00 +0000", "qty": 2092}]},
+        {"name": "resting_heart_rate", "units": "count/min", "data": [{"date": "2026-10-29 00:00:00 +0000", "qty": 52}]},
+        {"name": "heart_rate", "units": "count/min", "data": [{"date": "2026-10-29 00:00:00 +0000", "Min": 48, "Avg": 70, "Max": 150}]},
+        {"name": "sleep_analysis", "units": "hr", "data": [{"date": "2026-10-29 00:00:00 +0000", "totalSleep": 7.25, "deep": 1.1, "core": 4.15, "rem": 2.0,
+                                                            "awake": .3, "sleepStart": "2026-10-28 23:30:00 +0000", "sleepEnd": "2026-10-29 07:05:00 +0000"}]},
+        {"name": "dietary_water", "units": "mL", "data": [{"date": "2026-10-29 00:00:00 +0000", "qty": 1500}]},
+    ]}}
+    assert phone.post("/api/health/ingest", json=export).status_code == 401
+    assert phone.post("/api/health/ingest", json=export, headers={"X-Hearth-Key": "wrong"}).status_code == 401
+    res = phone.post("/api/health/ingest", json=export, headers={"X-Hearth-Key": "k" * 40}).json()
+    assert res["saved"] == 5 and "dietary_water" not in res["metrics"]
+
+    # The same day sent again later in the day replaces it instead of adding up.
+    export["data"]["metrics"][0]["data"][0]["qty"] = 11200
+    phone.post("/api/health/ingest", json=export, headers={"Authorization": f"Bearer {'k' * 40}"})
+
+    s = store.health_series("2026-10-01")
+    assert s["step_count"] == [["2026-10-29", 11200.0, {}]]
+    assert s["active_energy"][0][1] == 500.0  # kJ to kcal
+    assert s["heart_rate"][0][2] == {"min": 48, "max": 150}
+    assert s["sleep_analysis"][0][0] == "2026-10-29" and s["sleep_analysis"][0][2]["deep"] == 1.1
+
+    here = TestClient(app, client=("127.0.0.1", 5000))
+    h = here.get("/api/control").json()["health"]
+    assert h["status"] == "ok" and "key" not in h
+    assert here.get("/api/control/health/key").json()["key"] == "k" * 40
+    assert phone.get("/api/control/health/key").status_code == 404
+
+
+def test_imessage_thread_reads_without_reactions(tmp_path, monkeypatch):
+    import sqlite3
+
+    from hearth.control import messages
+
+    db = tmp_path / "chat.db"
+    c = sqlite3.connect(db)
+    c.executescript("""
+        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, display_name TEXT, chat_identifier TEXT);
+        CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
+        CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, attributedBody BLOB, is_from_me INT, date INT, handle_id INT,
+                              cache_has_attachments INT, associated_message_type INT, item_type INT, is_read INT);
+        CREATE TABLE chat_message_join (chat_id INT, message_id INT);
+        INSERT INTO chat VALUES (1, '', '+351912345678');
+        INSERT INTO handle VALUES (5, '+351912345678');
+        INSERT INTO message VALUES (1, 'Dinner at 8?', NULL, 0, 800000000000000000, 5, 0, 0, 0, 1);
+        INSERT INTO message VALUES (2, 'Yes!', NULL, 1, 800000060000000000, 0, 0, 0, 0, 1);
+        INSERT INTO message VALUES (3, 'Loved “Yes!”', NULL, 0, 800000070000000000, 5, 0, 2000, 0, 1);
+        INSERT INTO message VALUES (4, NULL, NULL, 0, 800000080000000000, 5, 1, 0, 0, 0);
+        INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (1, 3), (1, 4);
+    """)
+    c.commit()
+    monkeypatch.setattr(messages, "CHAT_DB", db)
+    monkeypatch.setattr(messages, "contact_names", lambda: {"912345678": "Amani"})
+
+    t = messages.imessage_thread(1)
+    assert t["title"] == "Amani" and t["reply"] == "imessage:+351912345678"
+    assert [(m["from"], m["text"], m["mine"], m["attachment"]) for m in t["messages"]] == [
+        ("Amani", "Dinner at 8?", False, False), ("", "Yes!", True, False), ("Amani", "", False, True)]
+
+    assert messages._plain("<style>p{}</style><p>Hi&nbsp;there</p><p>Line&amp;two</p>") == "Hi there\nLine&two"

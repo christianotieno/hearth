@@ -40,23 +40,36 @@ class Geocoder:
         self._lock = asyncio.Lock()
         self._last = 0.0
 
-    async def _search(self, client: httpx.AsyncClient, q: str) -> dict | None:
+    async def _search(self, client: httpx.AsyncClient, q: str, limit: int = 1) -> list[dict]:
         wait = 1.0 - (time.monotonic() - self._last)
         if wait > 0:
             await asyncio.sleep(wait)
         lat, lon = self.home
         # Prefer matches near home without excluding the rest of the world.
-        params = {"q": q, "format": "jsonv2", "limit": 1, "bounded": 0,
+        params = {"q": q, "format": "jsonv2", "limit": limit, "bounded": 0,
                   "viewbox": f"{lon - .5},{lat + .5},{lon + .5},{lat - .5}"}
         try:
             res = await client.get(NOMINATIM, params=params, timeout=10)
             res.raise_for_status()
-            hits = res.json()
+            return res.json()
         finally:
             self._last = time.monotonic()
-        if not hits:
-            return None
-        return {"lat": float(hits[0]["lat"]), "lon": float(hits[0]["lon"])}
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(headers={"User-Agent": USER_AGENT, "Accept-Language": "pt,en"}, transport=self.transport)
+
+    async def search(self, q: str) -> list[dict]:
+        """Venue candidates for a typed search, nearest-first as Nominatim ranks them. Called on submit, not per keystroke."""
+        async with self._lock, self._client() as client:
+            hits = await self._search(client, q, limit=6)
+        out = []
+        for h in hits:
+            address = h.get("display_name", "")
+            name = h.get("name") or address.split(",")[0]
+            if address.startswith(f"{name}, "):
+                address = address[len(name) + 2:]
+            out.append({"name": name, "address": address, "lat": float(h["lat"]), "lon": float(h["lon"])})
+        return out
 
     async def lookup(self, wheres: list[str], budget: int = 4) -> dict:
         """Coordinates for each location, or None if not found. Looks up at most `budget` new ones per call."""
@@ -70,20 +83,22 @@ class Geocoder:
             else:
                 todo.append(where)
 
-        async with self._lock:
-            headers = {"User-Agent": USER_AGENT, "Accept-Language": "pt,en"}
-            async with httpx.AsyncClient(headers=headers, transport=self.transport) as client:
-                for where in todo[:budget]:
-                    hit = None
-                    try:
-                        for q in queries(where):
-                            hit = await self._search(client, q)
-                            if hit:
-                                break
-                    except Exception:  # offline or rate-limited: leave it for the next call
-                        continue
-                    self.store.put_place(place_key(where), hit)
-                    found[where] = hit
-
+        if todo[:budget]:
+            await self._find(todo[:budget], found)
         return {"home": {"lat": self.home[0], "lon": self.home[1]}, "places": found,
                 "pending": len([w for w in todo if w not in found])}
+
+    async def _find(self, wheres: list[str], found: dict) -> None:
+        async with self._lock, self._client() as client:
+            for where in wheres:
+                hit = None
+                try:
+                    for q in queries(where):
+                        hits = await self._search(client, q)
+                        if hits:
+                            hit = {"lat": float(hits[0]["lat"]), "lon": float(hits[0]["lon"])}
+                            break
+                except Exception:  # offline or rate-limited: leave it for the next call
+                    continue
+                self.store.put_place(place_key(where), hit)
+                found[where] = hit

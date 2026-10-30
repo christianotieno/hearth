@@ -1,4 +1,4 @@
-"""SQLite storage for household members, standing orders (rhythms), the supply list and found places."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list, found places and venues."""
 
 import secrets
 import sqlite3
@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS places (
     lat REAL,                   -- NULL = looked up, nothing found
     lon REAL,
     at  INTEGER NOT NULL        -- seconds since epoch of the lookup
+);
+CREATE TABLE IF NOT EXISTS venues (
+    uid     TEXT PRIMARY KEY,   -- calendar event UID: covers every repeat of the event
+    name    TEXT NOT NULL,
+    address TEXT NOT NULL,
+    lat     REAL NOT NULL,
+    lon     REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS modes (
+    uid  TEXT PRIMARY KEY,      -- calendar event UID
+    mode TEXT NOT NULL          -- 'drive' or 'walk'; no row = Hearth picks by distance
 );
 """
 
@@ -126,6 +137,27 @@ class Store:
     def get_place(self, key: str) -> dict | None:
         rows = self._rows("SELECT * FROM places WHERE key = ?", (key,))
         return rows[0] if rows else None
+
+    def venues(self) -> dict[str, dict]:
+        return {v["uid"]: v for v in self._rows("SELECT * FROM venues")}
+
+    def set_venue(self, uid: str, name: str, address: str, lat: float, lon: float) -> dict:
+        row = {"uid": uid, "name": name, "address": address, "lat": lat, "lon": lon}
+        self._write("INSERT OR REPLACE INTO venues (uid, name, address, lat, lon) "
+                    "VALUES (:uid, :name, :address, :lat, :lon)", row)
+        return row
+
+    def delete_venue(self, uid: str) -> bool:
+        return self._write("DELETE FROM venues WHERE uid = ?", (uid,)) > 0
+
+    def modes(self) -> dict[str, str]:
+        return {r["uid"]: r["mode"] for r in self._rows("SELECT * FROM modes")}
+
+    def set_mode(self, uid: str, mode: str | None) -> None:
+        if mode is None:
+            self._write("DELETE FROM modes WHERE uid = ?", (uid,))
+        else:
+            self._write("INSERT OR REPLACE INTO modes (uid, mode) VALUES (?, ?)", (uid, mode))
 
     def put_place(self, key: str, hit: dict | None) -> None:
         self._write("INSERT OR REPLACE INTO places (key, lat, lon, at) VALUES (?, ?, ?, ?)",

@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -12,7 +14,8 @@ from pydantic import BaseModel, Field
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
 from .db import Store
-from .places import Geocoder
+from .places import Geocoder, place_key
+from .routes import Router, leave_by, pick_mode
 
 STATIC = Path(__file__).parent / "static"
 DATE = r"^\d{4}-\d{2}-\d{2}$"
@@ -57,6 +60,19 @@ class ItemPatch(BaseModel):
     done: bool | None = None
 
 
+class VenueIn(BaseModel):
+    uid: str = Field(min_length=1, max_length=300)
+    name: str = Field(min_length=1, max_length=120)
+    address: str = Field(default="", max_length=300)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
+class ModeIn(BaseModel):
+    uid: str = Field(min_length=1, max_length=300)
+    mode: Literal["drive", "walk"] | None = None  # None = Hearth picks by distance
+
+
 class Hub:
     """Fans out 'something changed' notices to every open page."""
 
@@ -69,11 +85,13 @@ class Hub:
 
 
 def create_app(settings: Settings | None = None, store: Store | None = None,
-               feed: CalendarFeed | None = None, geocoder: Geocoder | None = None) -> FastAPI:
+               feed: CalendarFeed | None = None, geocoder: Geocoder | None = None,
+               router: Router | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.db_path)
     feed = feed or CalendarFeed(settings.calendars, settings.tz)
     geocoder = geocoder or Geocoder(store, settings.home)
+    router = router or Router(settings.valhalla, settings.home)
     hub = Hub()
     app = FastAPI(title="Hearth", docs_url="/api/docs", redoc_url=None)
 
@@ -137,13 +155,93 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     def clear_done():
         return changed({"cleared": store.clear_done_items()})
 
+    def venue_label(v: dict) -> str:
+        return f"{v['name']}, {v['address']}" if v["address"] else v["name"]
+
+    async def week(refresh: bool = False) -> dict:
+        """The calendar, with venues set in Hearth filling in (or correcting) event locations."""
+        cal = await feed.events(force=refresh)
+        venues = store.venues()
+        if venues:
+            cal = {**cal, "events": [{**e, "where": venue_label(venues[e["uid"]]), "venue": True}
+                                     if e.get("uid") in venues else e for e in cal["events"]]}
+        return cal
+
     @app.get("/api/calendar")
     async def calendar(refresh: bool = False):
-        return await feed.events(force=refresh)
+        return await week(refresh)
+
+    @app.get("/api/venues/search")
+    async def venue_search(q: str):
+        q = q.strip()[:200]
+        if len(q) < 3:
+            return []
+        try:
+            return await geocoder.search(q)
+        except Exception:
+            raise HTTPException(503, "Venue search is unavailable. Check the internet connection.")
+
+    @app.put("/api/venues")
+    def set_venue(body: VenueIn):
+        v = store.set_venue(body.uid, body.name.strip(), body.address.strip(), body.lat, body.lon)
+        store.put_place(place_key(venue_label(v)), {"lat": v["lat"], "lon": v["lon"]})  # no lookup needed
+        return changed(v, "calendar")
+
+    @app.delete("/api/venues")
+    def clear_venue(uid: str):
+        if not store.delete_venue(uid):
+            raise HTTPException(404, "No venue set for that event")
+        return changed({"ok": True}, "calendar")
+
+    @app.put("/api/modes")
+    def set_mode(body: ModeIn):
+        store.set_mode(body.uid, body.mode)
+        return changed({"uid": body.uid, "mode": body.mode}, "calendar")
+
+    async def located(cal: dict) -> list[tuple[dict, tuple[float, float]]]:
+        """Upcoming timed events whose place is known, with coordinates. Looks nothing new up."""
+        found = await geocoder.lookup([e["where"] for e in cal["events"] if e["where"]], budget=0)
+        now = datetime.now(settings.tz)
+        out = []
+        for e in cal["events"]:
+            at = found["places"].get(e["where"]) if e["where"] else None
+            if at and not e["allDay"] and datetime.fromisoformat(e["start"]) > now:
+                out.append((e, (at["lat"], at["lon"])))
+        return out
+
+    def trip_info(e: dict, trip: dict, chosen: str | None) -> dict:
+        leave = leave_by(datetime.fromisoformat(e["start"]), trip["seconds"], trip["mode"])
+        return {**{k: trip[k] for k in ("mode", "seconds", "meters")}, "chosen": chosen, "leave": leave.isoformat()}
+
+    @app.get("/api/trips")
+    async def trips():
+        """How long each upcoming located event takes to reach from home, and when to leave."""
+        if not await router.ready():
+            return {"ready": False, "trips": {}}
+        modes, out = store.modes(), {}
+        for e, dest in await located(await week()):
+            chosen = modes.get(e["uid"])
+            trip = await router.summary(dest, pick_mode(settings.home, dest, chosen))
+            if trip:
+                out[e["id"]] = trip_info(e, trip, chosen)
+        return {"ready": True, "trips": out}
+
+    @app.get("/api/route")
+    async def route(event: str):
+        """Turn-by-turn directions from home to one event, and the path to draw on the map."""
+        match = next(((e, d) for e, d in await located(await week()) if e["id"] == event), None)
+        if not match:
+            raise HTTPException(404, "That event has no known place, or it has started")
+        e, dest = match
+        chosen = store.modes().get(e["uid"])
+        trip = await router.route(dest, pick_mode(settings.home, dest, chosen))
+        if not trip:
+            raise HTTPException(503, "The route planner isn't answering yet")
+        return {**trip, **trip_info(e, trip, chosen), "to": {"lat": dest[0], "lon": dest[1], "where": e["where"]}}
 
     @app.get("/api/places")
     async def places():
-        cal = await feed.events()
+        cal = await week()
         found = await geocoder.lookup([e["where"] for e in cal["events"] if e["where"]])
         return {**found, "maps": [m for m in MAPS if (settings.map_dir / f"{m}.pmtiles").is_file()]}
 

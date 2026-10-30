@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -158,3 +159,72 @@ def test_map_files_serve_byte_ranges(tmp_path):
     assert client.get("/map/region.pmtiles").status_code == 404
     assert client.get("/map/..%2Fhearth.pmtiles").status_code == 404
     assert client.get("/api/places").json()["maps"] == ["city"]
+
+
+class FixedFeed(CalendarFeed):
+    def __init__(self, events):
+        super().__init__([], TZ)
+        self._events = events
+
+    async def events(self, force=False):
+        return {"configured": True, "events": [dict(e) for e in self._events], "errors": [], "fetchedAt": None}
+
+
+def test_venue_fills_location_and_trip_gives_leave_by(tmp_path):
+    from datetime import timedelta
+
+    import httpx
+
+    from hearth.places import Geocoder
+    from hearth.routes import Router
+
+    start = (datetime.now(TZ) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    appt = {"id": f"appt@{start.isoformat()}", "uid": "appt", "title": "Gabby's appointment", "start": start.isoformat(),
+            "end": (start + timedelta(hours=1)).isoformat(), "allDay": False, "where": "", "join": "", "calendar": "Christian"}
+
+    def valhalla(request):
+        if request.url.path == "/status":
+            return httpx.Response(200, json={})
+        costing = json.loads(request.content)["costing"]
+        leg = {"summary": {"time": 1200 if costing == "auto" else 3000, "length": 7.2},
+               "shape": "_p~iF~ps|U_ulLnnqC", "maneuvers": [{"instruction": "Drive north.", "length": 7.2, "time": 1200, "type": 1}]}
+        return httpx.Response(200, json={"trip": {"legs": [leg]}})
+
+    def nominatim(request):
+        raise AssertionError("a venue picked in Hearth must not be looked up again")
+
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db", home=(41.15, -8.61))
+    store = Store(settings.db_path)
+    client = TestClient(create_app(settings, store, FixedFeed([appt]),
+                                   Geocoder(store, settings.home, transport=httpx.MockTransport(nominatim)),
+                                   Router("http://valhalla", settings.home, transport=httpx.MockTransport(valhalla))))
+
+    assert client.get("/api/trips").json() == {"ready": True, "trips": {}}  # no place yet
+    client.put("/api/venues", json={"uid": "appt", "name": "Clínica Foz", "address": "Rua A 1, Porto", "lat": 41.2, "lon": -8.65})
+    ev = client.get("/api/calendar").json()["events"][0]
+    assert ev["where"] == "Clínica Foz, Rua A 1, Porto" and ev["venue"] is True
+
+    trip = client.get("/api/trips").json()["trips"][appt["id"]]
+    assert trip["mode"] == "drive" and trip["chosen"] is None  # about 6 km away, so Hearth drives
+    assert trip["leave"].startswith(f"{start.date().isoformat()}T08:30")  # 20 min drive + 10 min to park
+
+    client.put("/api/modes", json={"uid": "appt", "mode": "walk"})
+    route = client.get("/api/route", params={"event": appt["id"]}).json()
+    assert route["mode"] == "walk" and route["chosen"] == "walk" and route["leave"].startswith(f"{start.date().isoformat()}T08:05")
+    assert route["steps"][0]["text"] == "Drive north." and route["path"][0] == [-12.02, 3.85]  # Google's polyline example, read at six decimals
+
+    client.delete("/api/venues", params={"uid": "appt"})
+    assert client.get("/api/calendar").json()["events"][0]["where"] == ""
+    assert client.get("/api/route", params={"event": appt["id"]}).status_code == 404
+
+
+def test_trips_say_when_route_planner_is_down(tmp_path):
+    import httpx
+
+    from hearth.routes import Router
+
+    down = httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused")))
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db")
+    store = Store(settings.db_path)
+    client = TestClient(create_app(settings, store, FixedFeed([]), router=Router("http://valhalla", settings.home, transport=down)))
+    assert client.get("/api/trips").json() == {"ready": False, "trips": {}}

@@ -48,6 +48,7 @@ def parse_events(ics: bytes | str, label: str, tz: ZoneInfo, now: datetime, days
 
         events.append({
             "id": f"{ev.get('UID', '')}@{dt_start.isoformat()}",
+            "uid": str(ev.get("UID", "")),
             "title": str(ev.get("SUMMARY", "") or "(No title)"),
             "start": dt_start.isoformat(),
             "end": dt_end.isoformat(),

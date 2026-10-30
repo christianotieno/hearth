@@ -34,6 +34,7 @@ class Settings:
     db_path: Path
     home: tuple[float, float] = PORTO
     map_dir: Path = ROOT / "data" / "map"
+    valhalla: str = "http://127.0.0.1:8002"
     calendars: list[Calendar] = field(default_factory=list)
 
 
@@ -70,5 +71,6 @@ def load_settings() -> Settings:
         db_path=_path(os.environ.get("HEARTH_DB", "data/hearth.db")),
         home=parse_home(os.environ.get("HEARTH_HOME", "")),
         map_dir=_path(os.environ.get("HEARTH_MAP_DIR", "data/map")),
+        valhalla=os.environ.get("HEARTH_VALHALLA", "http://127.0.0.1:8002"),
         calendars=parse_calendars(os.environ.get("HEARTH_CALENDARS", "")),
     )

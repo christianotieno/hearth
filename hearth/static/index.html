@@ -67,6 +67,17 @@
         <section class="panel" id="map" aria-labelledby="map-h">
           <div class="panel-head"><div><span class="label">Hearth / Map</span><h2 id="map-h">Ops / Map.</h2><p class="panel-sub">Where this week happens</p></div><span class="hint" id="map-hint"></span></div>
           <div class="map-view" id="map-view" role="region" aria-label="Map of this week's event locations"></div>
+          <div class="directions" id="directions" hidden aria-live="polite">
+            <div class="dir-head">
+              <div><span class="label" id="dir-label">Route / From home</span><h3 id="dir-title"></h3><p class="dir-sum" id="dir-sum"></p></div>
+              <button type="button" class="rbtn ghost" id="dir-close" aria-label="Close directions">✕</button>
+            </div>
+            <div class="dir-bar">
+              <div class="seg" role="group" aria-label="Travel by"><button type="button" data-mode="drive" aria-pressed="false">Drive</button><button type="button" data-mode="walk" aria-pressed="false">Walk</button><button type="button" data-mode="" aria-pressed="false" title="Walk under 2 km, drive above">Auto</button></div>
+              <span class="dir-links" id="dir-links"></span>
+            </div>
+            <ol class="dir-steps" id="dir-steps"></ol>
+          </div>
           <ol class="map-key" id="map-key"></ol>
         </section>
       </div>
@@ -122,6 +133,20 @@
       <div class="swatches" id="swatches" role="radiogroup" aria-label="Colour"></div>
       <button class="rbtn" type="submit">Add</button>
     </form>
+  </div>
+</div>
+
+<div class="overlay finder" id="venue" hidden>
+  <div class="dialog find" role="dialog" aria-modal="true" aria-labelledby="venue-h">
+    <form id="venue-form" class="venue-top">
+      <span class="label" id="venue-h">Venue / <span id="venue-event"></span></span>
+      <div class="venue-row">
+        <input type="text" id="venue-q" placeholder="Clinic, café, street and number…" autocomplete="off" spellcheck="false" aria-label="Search for a place" required minlength="3">
+        <button class="rbtn primary" type="submit">Search</button>
+      </div>
+    </form>
+    <ul class="find-list" id="venue-list" role="listbox" aria-label="Places found"></ul>
+    <div class="find-foot label"><span id="venue-foot">Search sends only what you type to OpenStreetMap</span><button type="button" class="linkish" id="venue-clear" hidden>Remove venue</button></div>
   </div>
 </div>
 

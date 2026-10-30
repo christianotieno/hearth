@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const DAY = 864e5;
 const PALETTE = ["#e2773d", "#5fa8d3", "#9b8cf2", "#6fbf73", "#e9a83a", "#e86a9a"];
-const state = { events: null, calendar: null, places: null, members: [], rhythms: null, list: null, me: null, filter: "all" };
+const state = { events: null, calendar: null, places: null, trips: null, route: null, members: [], rhythms: null, list: null, me: null, filter: "all" };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sod = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
@@ -69,7 +69,11 @@ function renderAll() { renderPeople(); renderOwnerSelect(); renderRhythms(); ren
 function connectStream() {
   const es = new EventSource("/api/stream");
   let t;
-  es.addEventListener("change", () => { clearTimeout(t); t = setTimeout(loadState, 120); });
+  es.addEventListener("change", ev => {
+    let kind = "state"; try { kind = JSON.parse(ev.data).kind; } catch {}
+    if (kind === "calendar") return loadCalendar();  // a venue or travel mode changed
+    clearTimeout(t); t = setTimeout(loadState, 120);
+  });
   es.onopen = () => { setConn("live", "Live"); loadState(); };
   es.onerror = () => setConn("down", "Reconnecting");
 }
@@ -140,7 +144,10 @@ function renderHeader() {
     const left = state.events.filter(e => dayDiff(now, e.start) === 0 && (e.allDay || e.end > now));
     const next = state.events.find(e => !e.allDay && e.start > now);
     $("#t-ops").innerHTML = `${left.length}<small>left today</small>`;
-    $("#t-ops-s").innerHTML = next ? `Next <b>${esc(next.title)}</b> in ${until(next.start - now)}` : "Nothing else this week";
+    const trip = next && state.trips?.[next.id], leave = trip && new Date(trip.leave);
+    $("#t-ops-s").innerHTML = !next ? "Nothing else this week"
+      : trip ? `Next <b>${esc(next.title)}</b> · ${leave > now ? `leave in ${until(leave - now)}` : `<span class="late">leave now</span>`}`
+      : `Next <b>${esc(next.title)}</b> in ${until(next.start - now)}`;
     $("#nav-ops").textContent = left.length || "";
     bits.push(left.length ? `<strong>${plural(left.length, "op")}</strong> left on today's schedule` : "schedule clear for the rest of today");
   }
@@ -251,7 +258,7 @@ function renderWeek() {
         const time = e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`;
         const tag = many ? `<span class="ev-cal">${esc(e.calendar)}</span>` : "";
         const join = e.join && e.end > now ? `<a class="join" href="${esc(e.join)}" target="_blank" rel="noopener">Join ↗</a>` : "<span></span>";
-        html += `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? (state.places?.places[e.where] ? `<button type="button" class="ev-meta ev-place" data-where="${esc(e.where)}" title="Show on the map">◎ ${esc(e.where)}</button>` : `<div class="ev-meta">${esc(e.where)}</div>`) : ""}</div>${join}</div>`;
+        html += `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? (state.places?.places[e.where] ? `<button type="button" class="ev-meta ev-place" data-where="${esc(e.where)}" data-event="${esc(e.id)}" title="Show on the map">◎ ${esc(e.where)}</button>` : `<div class="ev-meta">${esc(e.where)}</div>`) : ""}${leaveLine(e, now)}${!e.where && e.end > now && e.uid ? `<button type="button" class="ev-add" data-venue="${esc(e.id)}">+ Add venue</button>` : ""}</div>${join}</div>`;
       }
       html += `</div>`;
     }
@@ -266,11 +273,17 @@ async function loadCalendar(refresh = false) {
     state.events = cal.configured ? cal.events.map(toEvent) : null;
     $("#week-hint").textContent = cal.fetchedAt ? `Updated ${hm(new Date(cal.fetchedAt))}` : "";
     renderWeek(); renderHeader(); loadPlaces();
+    if (state.route?.id && !state.events?.some(e => e.id === state.route.id)) closeRoute();
   } catch {
     if (!state.events) weekMessage("Couldn't load the calendar. It'll try again in a few minutes.");
   }
 }
-$("#week").addEventListener("click", e => { const b = e.target.closest(".ev-place"); if (b) showPlace(b.dataset.where); });
+$("#week").addEventListener("click", e => {
+  const b = e.target.closest(".ev-place, .ev-leave, .ev-add"); if (!b) return;
+  if (b.dataset.venue) return openVenue(b.dataset.venue);
+  if (state.trips?.[b.dataset.event]) return showRoute(b.dataset.event);
+  showPlace(b.dataset.where);
+});
 
 /* ---------- Ops map ----------
    Drawn from map files on the Mac mini (scripts/fetch-map.sh): a low-detail country map under a
@@ -378,7 +391,8 @@ function renderMap() {
     const el = document.createElement("button");
     el.type = "button"; el.className = "pin"; el.textContent = i + 1; el.setAttribute("aria-label", `${g.events[0].title}, ${g.where}`);
     const popup = new maplibregl.Popup({ offset: 14, closeButton: false, className: "hearth-pop", maxWidth: "260px" }).setHTML(
-      g.events.map(e => `<span class="label">${esc(whenText(e))}</span><b>${esc(e.title)}</b>`).join("") + `<span class="pop-where">${esc(g.where)}</span>`);
+      g.events.map(e => `<span class="label">${esc(whenText(e))}</span><b>${esc(e.title)}</b>`).join("") + `<span class="pop-where">${esc(g.where)}</span>` +
+      (nextTimed(g) ? `<button type="button" class="pop-go" data-route="${esc(nextTimed(g).id)}">Directions →</button>` : ""));
     pins.push(new maplibregl.Marker({ element: el }).setLngLat([g.at.lon, g.at.lat]).setPopup(popup).addTo(map));
   });
   if (!map.hearthFitted) {
@@ -397,7 +411,12 @@ function showPlace(where) {
   const i = placeGroups().groups.findIndex(g => g.events.some(e => e.where === where));
   goTo("#map"); if (i >= 0) setTimeout(() => flyToPin(i), reduceMotion ? 0 : 350);
 }
-$("#map-key").addEventListener("click", e => { const b = e.target.closest("[data-pin]"); if (b) flyToPin(+b.dataset.pin); });
+const nextTimed = g => g.events.find(e => !e.allDay && e.start > new Date());
+$("#map-key").addEventListener("click", e => {
+  const b = e.target.closest("[data-pin]"); if (!b) return;
+  const ev = nextTimed(placeGroups().groups[+b.dataset.pin] || { events: [] });
+  ev && state.trips?.[ev.id] ? showRoute(ev.id) : flyToPin(+b.dataset.pin);
+});
 let placesTimer;
 async function loadPlaces() {
   clearTimeout(placesTimer);
@@ -405,10 +424,134 @@ async function loadPlaces() {
     state.places = await api("GET", "/api/places");
     renderMap(); renderWeek();
     if (state.places.pending) placesTimer = setTimeout(loadPlaces, 1500);  // the server finds a few places per call
+    else loadTrips();
   } catch {
     $("#map-hint").textContent = "Couldn't load places";
   }
 }
+
+/* ---------- Leave by and directions ----------
+   Travel times come from the Valhalla route planner in the media server's Docker stack. */
+const mins = s => s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : `${Math.floor(s / 3600)} h ${pad(Math.round(s % 3600 / 60))} min`;
+const dist = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
+const modeWord = m => m === "walk" ? "walk" : "drive";
+function leaveLine(e, now) {
+  const trip = state.trips?.[e.id];
+  if (!trip || e.start <= now) return "";
+  const leave = new Date(trip.leave), late = leave <= now;
+  return `<button type="button" class="ev-leave ${late ? "late" : ""}" data-event="${esc(e.id)}" title="Directions">${late ? "Leave now" : `Leave ${hm(leave)}`} · ${mins(trip.seconds)} ${modeWord(trip.mode)} →</button>`;
+}
+let routesReady = null;
+async function loadTrips() {
+  try {
+    const r = await api("GET", "/api/trips");
+    routesReady = r.ready; state.trips = r.trips;
+    renderWeek(); renderHeader();
+    if (!r.ready) setTimeout(loadTrips, 60000);  // the route planner is still starting
+  } catch {}
+}
+const TURN = { 1: "●", 2: "●", 3: "●", 4: "◉", 5: "◉", 6: "◉", 8: "↑", 9: "↗", 10: "↱", 11: "↱", 12: "↶", 13: "↶", 14: "↰", 15: "↰", 16: "↖", 17: "↑", 18: "↗", 19: "↖", 20: "↗", 21: "↖", 22: "↑", 23: "↗", 24: "↖", 25: "↑", 26: "↻", 27: "↻" };
+async function showRoute(id) {
+  const e = state.events?.find(x => x.id === id); if (!e) return;
+  goTo("#map");
+  state.route = { id };
+  $("#directions").hidden = false;
+  $("#dir-label").textContent = "Route / From home";
+  $("#dir-title").textContent = e.title;
+  $("#dir-sum").textContent = "Finding the way…";
+  $("#dir-steps").innerHTML = ""; $("#dir-links").innerHTML = "";
+  try {
+    const r = await api("GET", `/api/route?event=${encodeURIComponent(id)}`);
+    if (state.route?.id !== id) return;  // another route was asked for meanwhile
+    state.route = { id, event: e, ...r };
+    renderRoute();
+  } catch {
+    if (state.route?.id !== id) return;
+    $("#dir-sum").textContent = routesReady === false ? "The route planner is still preparing Portugal's roads. Try again in a few minutes." : "Couldn't find a way there.";
+    drawRoute(null);
+  }
+}
+function renderRoute() {
+  const r = state.route, e = r.event, leave = new Date(r.leave), now = new Date();
+  $("#dir-label").textContent = `Route / ${r.mode === "walk" ? "Walk" : "Drive"} from home`;
+  $("#dir-title").innerHTML = `${esc(e.title)} <small>${esc(r.to.where)}</small>`;
+  $("#dir-sum").innerHTML = `<b>${mins(r.seconds)}</b> · ${dist(r.meters)} · ${leave > now ? `Leave by <b>${hm(leave)}</b> for ${hm(e.start)}` : `<span class="late">Leave now</span> for ${hm(e.start)}`}`;
+  document.querySelectorAll("#directions [data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === (r.chosen || ""))));
+  const home = `${state.places.home.lat},${state.places.home.lon}`, to = `${r.to.lat},${r.to.lon}`;
+  $("#dir-links").innerHTML = `
+    <a href="https://maps.apple.com/?saddr=${home}&daddr=${to}&dirflg=${r.mode === "walk" ? "w" : "d"}" target="_blank" rel="noopener">Apple Maps ↗</a>
+    <a href="https://www.google.com/maps/dir/?api=1&origin=${home}&destination=${to}&travelmode=${r.mode === "walk" ? "walking" : "driving"}" target="_blank" rel="noopener">Google Maps ↗</a>
+    <button type="button" class="linkish" data-venue="${esc(e.id)}">${e.venue ? "Change venue" : "Wrong place?"}</button>`;
+  $("#dir-steps").innerHTML = r.steps.map(st => `
+    <li><span class="dir-i" aria-hidden="true">${TURN[st.type] || "↑"}</span><span>${esc(st.text)}</span><span class="dir-d">${st.meters ? dist(st.meters) : ""}</span></li>`).join("");
+  drawRoute(r.path);
+}
+function drawRoute(path) {
+  if (!map) return;
+  const apply = () => {
+    const data = { type: "FeatureCollection", features: path ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: path } }] : [] };
+    if (map.getSource("route")) map.getSource("route").setData(data);
+    else {
+      map.addSource("route", { type: "geojson", data });
+      const line = { type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" } };
+      map.addLayer({ id: "route-casing", ...line, paint: { "line-color": "#0e0e0c", "line-width": 8 } });
+      map.addLayer({ id: "route", ...line, paint: { "line-color": "#e2773d", "line-width": 4 } });
+    }
+    if (path?.length) map.fitBounds(path.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds(path[0], path[0])), { padding: 48, maxZoom: 15.5, duration: reduceMotion ? 0 : 800 });
+  };
+  map.isStyleLoaded() ? apply() : map.once("load", apply);
+}
+function closeRoute() { state.route = null; $("#directions").hidden = true; drawRoute(null); }
+$("#dir-close").addEventListener("click", closeRoute);
+$("#directions").addEventListener("click", async ev => {
+  const v = ev.target.closest("[data-venue]"); if (v) return openVenue(v.dataset.venue);
+  const b = ev.target.closest("[data-mode]"); const r = state.route; if (!b || !r?.event) return;
+  try { await api("PUT", "/api/modes", { uid: r.event.uid, mode: b.dataset.mode || null }); showRoute(r.id); } catch { fail(); }
+});
+document.addEventListener("click", ev => { const b = ev.target.closest(".hearth-pop [data-route]"); if (b) showRoute(b.dataset.route); });
+
+/* ---------- Venues ----------
+   For events with no location in Google Calendar (or the wrong one). Saved in Hearth for every
+   repeat of the event; Google Calendar itself is read-only here. */
+let venueFor = null, venueHits = [];
+function openVenue(id) {
+  const e = state.events?.find(x => x.id === id); if (!e) return;
+  venueFor = e; venueHits = [];
+  $("#venue-event").textContent = e.title;
+  $("#venue-q").value = e.venue ? "" : e.where || "";
+  $("#venue-list").innerHTML = "";
+  $("#venue-clear").hidden = !e.venue;
+  $("#venue-foot").textContent = "Search sends only what you type to OpenStreetMap";
+  $("#venue").hidden = false; $("#venue-q").focus();
+}
+function closeVenue() { $("#venue").hidden = true; venueFor = null; }
+$("#venue-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const q = $("#venue-q").value.trim(); if (q.length < 3) return;
+  $("#venue-foot").textContent = "Searching…";
+  try {
+    venueHits = await api("GET", `/api/venues/search?q=${encodeURIComponent(q)}`);
+    $("#venue-list").innerHTML = venueHits.length ? venueHits.map((h, i) => `
+      <li><button type="button" class="venue-pick" data-i="${i}"><span class="find-text">${esc(h.name)}</span><span class="find-sub">${esc(h.address)}</span></button></li>`).join("")
+      : `<li class="note">Nothing found. Try the street and number, or the name with the town.</li>`;
+    $("#venue-foot").textContent = venueHits.length ? "Pick the right one" : "Search sends only what you type to OpenStreetMap";
+  } catch { $("#venue-foot").textContent = "Search isn't available right now. Check the internet connection."; }
+});
+$("#venue-list").addEventListener("click", async ev => {
+  const b = ev.target.closest(".venue-pick"), e = venueFor; if (!b || !e) return;
+  const h = venueHits[+b.dataset.i];
+  try {
+    await api("PUT", "/api/venues", { uid: e.uid, ...h });
+    closeVenue(); toast(`${e.title}: ${h.name}`);
+    if (state.route?.event?.uid === e.uid) setTimeout(() => showRoute(state.route.id), 800);
+  } catch { fail(); }
+});
+$("#venue-clear").addEventListener("click", async () => {
+  const e = venueFor; if (!e) return;
+  try { await api("DELETE", `/api/venues?uid=${encodeURIComponent(e.uid)}`); closeVenue(); toast(`Removed the venue for ${e.title}`); if (state.route?.event?.uid === e.uid) closeRoute(); } catch { fail(); }
+});
+$("#venue").addEventListener("click", ev => { if (ev.target === ev.currentTarget) closeVenue(); });
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("#venue").hidden) closeVenue(); });
 
 /* ---------- Standing orders ---------- */
 function rhythmStatus(r) {

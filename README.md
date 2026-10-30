@@ -55,6 +55,16 @@ brew install pmtiles
 
 The files go to `data/map/`, which is git-ignored. Event locations are turned into coordinates with OpenStreetMap's Nominatim. Only the location text is sent, never titles or times. Each address is looked up once and remembered in the database, and lookups are spaced one second apart as Nominatim asks.
 
+### Leave by and directions
+
+Each upcoming event with a place shows **Leave HH:MM · N min drive** (or walk). Click it, a pin's **Directions**, or a row under the map to see the route on the map and turn-by-turn steps, with links to open the same trip in Apple Maps or Google Maps on a phone. Hearth walks trips under 2 km and drives longer ones; pick **Drive**, **Walk** or **Auto** in the directions to change that for the event. Leave-by times include 10 minutes to park, or 5 when walking.
+
+Routes come from Valhalla, an OpenStreetMap route planner running in the media server's Docker stack (`~/server`, service `valhalla`, `127.0.0.1:8002`). Point Hearth elsewhere with `HEARTH_VALHALLA`. Its first start downloads Portugal's roads and builds route data, which took about two minutes on the Mac mini; until then events show no leave-by times.
+
+### Venues
+
+An event with no location in Google Calendar shows **+ Add venue**. Search for the place, pick it, and Hearth remembers it for that event and every repeat of it. **Change venue** in the directions corrects a location that Google Calendar has wrong. Venues live in Hearth's database; Google Calendar isn't changed. Searching sends only the typed text to OpenStreetMap, and only when you press Search.
+
 ## Household
 
 Each device picks who's using it the first time it opens Hearth. You can change this later with **Switch** in the sidebar. Chores can be assigned to one person or left for anyone, and each chore shows who last did it. Changes appear on every open screen within a second.
@@ -75,9 +85,10 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 | Path | What |
 |---|---|
 | `hearth/app.py` | API routes and live update stream (`/api/stream`) |
-| `hearth/db.py` | SQLite tables: members, rhythms, items, places |
+| `hearth/db.py` | SQLite tables: members, rhythms, items, places, venues, travel modes |
 | `hearth/calendar.py` | iCal fetch, recurrence expansion, 5-minute cache |
-| `hearth/places.py` | Event location lookups (Nominatim), cached in SQLite |
+| `hearth/places.py` | Event location lookups and venue search (Nominatim), cached in SQLite |
+| `hearth/routes.py` | Travel times and directions from Valhalla |
 | `hearth/static/` | The page (HTML/CSS/JS, no build step) and app icons |
 | `hearth/static/vendor/` | MapLibre GL 4.7.1, PMTiles 3.2.1 and label glyphs, kept local |
 | `scripts/fetch-map.sh` | Downloads the map files to `data/map/` |

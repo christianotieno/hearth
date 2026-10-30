@@ -1,4 +1,4 @@
-"""SQLite storage for household members, standing orders (rhythms) and the supply list."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list and found places."""
 
 import secrets
 import sqlite3
@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS items (
     done INTEGER NOT NULL DEFAULT 0,
     at   INTEGER NOT NULL,      -- ms since epoch, list order
     by   TEXT                   -- member id who added it
+);
+CREATE TABLE IF NOT EXISTS places (
+    key TEXT PRIMARY KEY,       -- normalised event location text
+    lat REAL,                   -- NULL = looked up, nothing found
+    lon REAL,
+    at  INTEGER NOT NULL        -- seconds since epoch of the lookup
 );
 """
 
@@ -116,3 +122,11 @@ class Store:
 
     def clear_done_items(self) -> int:
         return self._write("DELETE FROM items WHERE done = 1")
+
+    def get_place(self, key: str) -> dict | None:
+        rows = self._rows("SELECT * FROM places WHERE key = ?", (key,))
+        return rows[0] if rows else None
+
+    def put_place(self, key: str, hit: dict | None) -> None:
+        self._write("INSERT OR REPLACE INTO places (key, lat, lon, at) VALUES (?, ?, ?, ?)",
+                    (key, hit and hit["lat"], hit and hit["lon"], int(time.time())))

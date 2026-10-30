@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const DAY = 864e5;
 const PALETTE = ["#e2773d", "#5fa8d3", "#9b8cf2", "#6fbf73", "#e9a83a", "#e86a9a"];
-const state = { events: null, calendar: null, members: [], rhythms: null, list: null, me: null, filter: "all" };
+const state = { events: null, calendar: null, places: null, members: [], rhythms: null, list: null, me: null, filter: "all" };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sod = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
@@ -251,7 +251,7 @@ function renderWeek() {
         const time = e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`;
         const tag = many ? `<span class="ev-cal">${esc(e.calendar)}</span>` : "";
         const join = e.join && e.end > now ? `<a class="join" href="${esc(e.join)}" target="_blank" rel="noopener">Join ↗</a>` : "<span></span>";
-        html += `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? `<div class="ev-meta">${esc(e.where)}</div>` : ""}</div>${join}</div>`;
+        html += `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? (state.places?.places[e.where] ? `<button type="button" class="ev-meta ev-place" data-where="${esc(e.where)}" title="Show on the map">◎ ${esc(e.where)}</button>` : `<div class="ev-meta">${esc(e.where)}</div>`) : ""}</div>${join}</div>`;
       }
       html += `</div>`;
     }
@@ -265,9 +265,148 @@ async function loadCalendar(refresh = false) {
     state.calendar = cal;
     state.events = cal.configured ? cal.events.map(toEvent) : null;
     $("#week-hint").textContent = cal.fetchedAt ? `Updated ${hm(new Date(cal.fetchedAt))}` : "";
-    renderWeek(); renderHeader();
+    renderWeek(); renderHeader(); loadPlaces();
   } catch {
     if (!state.events) weekMessage("Couldn't load the calendar. It'll try again in a few minutes.");
+  }
+}
+$("#week").addEventListener("click", e => { const b = e.target.closest(".ev-place"); if (b) showPlace(b.dataset.where); });
+
+/* ---------- Ops map ----------
+   Drawn from map files on the Mac mini (scripts/fetch-map.sh): a low-detail country map under a
+   street-detail city map. The server finds each event location once and remembers it. */
+const MAP = {
+  water: "#090a0a", earth: "#151513", green: "#171a14", landuse: "#191815", building: "#1e1d1a",
+  minor: "#272622", major: "#36342e", highway: "#4d3a2c", border: "#4a4740", place: "#a3a199", road: "#6c6a63",
+};
+const roadWidth = (base, top) => ["interpolate", ["exponential", 1.6], ["zoom"], 10, base, 16, top];
+const shown = ["<=", ["get", "min_zoom"], ["+", ["zoom"], 0]];
+function mapLayers(src, labels) {
+  const L = (id, type, layer, extra) => ({ id: `${src}-${id}`, type, source: src, "source-layer": layer, ...extra });
+  const road = (kind, color, base, top, minzoom) => L(`road-${kind}`, "line", "roads",
+    { minzoom, filter: ["all", ["==", ["get", "kind"], kind], ["!", ["to-boolean", ["get", "is_tunnel"]]]], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": color, "line-width": roadWidth(base, top) } });
+  const layers = [
+    L("earth", "fill", "earth", { paint: { "fill-color": MAP.earth } }),
+    L("landcover", "fill", "landcover", { paint: { "fill-color": MAP.green, "fill-opacity": .6 } }),
+    L("landuse", "fill", "landuse", { paint: { "fill-color": ["match", ["get", "kind"], ["park", "forest", "wood", "nature_reserve", "grass", "garden", "golf_course", "playground", "cemetery", "farmland", "meadow", "scrub"], MAP.green, MAP.landuse] } }),
+    L("water", "fill", "water", { filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": MAP.water } }),
+    L("rivers", "line", "water", { filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": MAP.water, "line-width": roadWidth(.5, 3) } }),
+    L("buildings", "fill", "buildings", { minzoom: 14, paint: { "fill-color": MAP.building } }),
+    L("boundaries", "line", "boundaries", { paint: { "line-color": MAP.border, "line-width": 1, "line-dasharray": [3, 2] } }),
+    road("path", MAP.minor, .3, 1, 14), road("other", MAP.minor, .3, 1.5, 13), road("minor_road", MAP.minor, .5, 5, 11),
+    road("major_road", MAP.major, .8, 8, 7), road("highway", MAP.highway, 1, 10, 5),
+  ];
+  if (labels) layers.push(
+    L("road-names", "symbol", "roads", { minzoom: 14, filter: ["in", ["get", "kind"], ["literal", ["major_road", "minor_road"]]],
+      layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 10.5 },
+      paint: { "text-color": MAP.road, "text-halo-color": MAP.earth, "text-halo-width": 1.5 } }),
+    L("water-names", "symbol", "water", { filter: ["all", ["has", "name"], ["==", ["geometry-type"], "Point"]],
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-letter-spacing": .1 },
+      paint: { "text-color": "#4f5452" } }),
+    L("places", "symbol", "places", { filter: ["all", shown, ["in", ["get", "kind"], ["literal", ["locality", "neighbourhood", "macrohood", "region"]]]],
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-transform": "uppercase", "text-letter-spacing": .12,
+        "text-size": ["match", ["get", "kind"], "locality", 11.5, "region", 11, 9.5] },
+      paint: { "text-color": ["match", ["get", "kind"], "locality", MAP.place, MAP.road], "text-halo-color": MAP.earth, "text-halo-width": 1.5 } }),
+  );
+  return layers;
+}
+let map = null, pinKey = "";
+const pins = [];
+function mapStyle(maps) {
+  const sources = {}, layers = [{ id: "bg", type: "background", paint: { "background-color": MAP.water } }];
+  for (const m of maps) {
+    sources[m] = { type: "vector", url: `pmtiles://${location.origin}/map/${m}.pmtiles` };
+    layers.push(...mapLayers(m, m === "city" || maps.length === 1));
+  }
+  // Country labels only where the city map has none of its own.
+  if (maps.includes("region") && maps.includes("city")) layers.push({ ...mapLayers("region", true).find(l => l.id === "region-places"), maxzoom: 11 });
+  return { version: 8, glyphs: `${location.origin}/static/vendor/glyphs/{fontstack}/{range}.pbf`, sources, layers };
+}
+function initMap(maps) {
+  if (map || !maps.length || !window.maplibregl || !window.pmtiles) return;
+  maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tilev4);  // MapLibre 4 calling convention
+  const { lat, lon } = state.places.home;
+  map = new maplibregl.Map({
+    container: "map-view", style: mapStyle(maps), center: [lon, lat], zoom: 11.5, maxZoom: 17,
+    attributionControl: { compact: true, customAttribution: '<a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>' },  // OpenStreetMap credit comes from the map files
+    cooperativeGestures: true, dragRotate: false, pitchWithRotate: false, fadeDuration: 0,
+  });
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+  const home = document.createElement("div"); home.className = "pin home"; home.textContent = "H"; home.title = "Home";
+  new maplibregl.Marker({ element: home }).setLngLat([lon, lat]).addTo(map);
+}
+/* One pin per location, numbered in the order you'll get there. */
+function placeGroups() {
+  if (!state.events || !state.places) return { groups: [], missing: 0 };
+  const now = new Date(), byWhere = new Map();
+  let missing = 0;
+  for (const e of state.events) {
+    if (!e.where || e.end <= now) continue;
+    const at = state.places.places[e.where];
+    if (at === undefined) continue;
+    if (!at) { missing++; continue; }
+    const k = `${at.lat.toFixed(5)},${at.lon.toFixed(5)}`;
+    if (!byWhere.has(k)) byWhere.set(k, { where: e.where, at, events: [] });
+    byWhere.get(k).events.push(e);
+  }
+  return { groups: [...byWhere.values()], missing };
+}
+const whenText = e => { const n = dayDiff(new Date(), e.start); return `${n <= 0 ? "Today" : n === 1 ? "Tomorrow" : e.start.toLocaleDateString([], { weekday: "short" })} · ${e.allDay ? "All day" : hm(e.start)}`; };
+function renderMap() {
+  if (!state.places) return;
+  const { groups, missing } = placeGroups();
+  $("#nav-map").textContent = groups.length || "";
+  const waiting = state.places.pending ? `Finding ${plural(state.places.pending, "place")}…` : "";
+  $("#map-hint").textContent = waiting || (missing ? `${plural(missing, "place")} not found` : "");
+  $("#map-view").hidden = !state.places.maps.length;
+  if (!state.places.maps.length) {
+    $("#map-key").innerHTML = `<li class="note">No map downloaded yet. On the Mac mini run <code>./scripts/fetch-map.sh</code>, then reload.</li>`;
+    return;
+  }
+  initMap(state.places.maps);
+  // Rebuild only when something moved, so an open pin card survives the 30-second refresh.
+  const key = `${isoDay(new Date())}|${groups.map(g => `${g.where}:${g.events.map(e => e.id).join()}`).join("|")}|${!!map}`;
+  if (key === pinKey) return;
+  pinKey = key;
+  pins.splice(0).forEach(p => p.remove());
+  $("#map-key").innerHTML = groups.length ? groups.map((g, i) => `
+    <li><button type="button" data-pin="${i}"><span class="pin">${i + 1}</span><span class="mk-title">${esc(g.events[0].title)}${g.events.length > 1 ? ` <i>+${g.events.length - 1}</i>` : ""}</span><span class="mk-when">${whenText(g.events[0])}</span><span class="mk-where">${esc(g.where)}</span></button></li>`).join("")
+    : `<li class="note">${state.events?.some(e => e.where) ? "No upcoming events with a place this week." : "No events with a location this week. Add one in Google Calendar and it shows up here."}</li>`;
+  if (!map) return;
+  groups.forEach((g, i) => {
+    const el = document.createElement("button");
+    el.type = "button"; el.className = "pin"; el.textContent = i + 1; el.setAttribute("aria-label", `${g.events[0].title}, ${g.where}`);
+    const popup = new maplibregl.Popup({ offset: 14, closeButton: false, className: "hearth-pop", maxWidth: "260px" }).setHTML(
+      g.events.map(e => `<span class="label">${esc(whenText(e))}</span><b>${esc(e.title)}</b>`).join("") + `<span class="pop-where">${esc(g.where)}</span>`);
+    pins.push(new maplibregl.Marker({ element: el }).setLngLat([g.at.lon, g.at.lat]).setPopup(popup).addTo(map));
+  });
+  if (!map.hearthFitted) {
+    map.hearthFitted = true;
+    const pts = [[state.places.home.lon, state.places.home.lat], ...groups.map(g => [g.at.lon, g.at.lat])];
+    if (pts.length > 1) map.fitBounds(pts.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds(pts[0], pts[0])), { padding: 48, maxZoom: 14, animate: false });
+  }
+}
+function flyToPin(i) {
+  const p = pins[i]; if (!map || !p) return;
+  pins.forEach(x => x.getPopup().isOpen() && x.togglePopup());
+  map.flyTo({ center: p.getLngLat(), zoom: Math.max(map.getZoom(), 14.5), duration: reduceMotion ? 0 : 900 });
+  p.togglePopup();
+}
+function showPlace(where) {
+  const i = placeGroups().groups.findIndex(g => g.events.some(e => e.where === where));
+  goTo("#map"); if (i >= 0) setTimeout(() => flyToPin(i), reduceMotion ? 0 : 350);
+}
+$("#map-key").addEventListener("click", e => { const b = e.target.closest("[data-pin]"); if (b) flyToPin(+b.dataset.pin); });
+let placesTimer;
+async function loadPlaces() {
+  clearTimeout(placesTimer);
+  try {
+    state.places = await api("GET", "/api/places");
+    renderMap(); renderWeek();
+    if (state.places.pending) placesTimer = setTimeout(loadPlaces, 1500);  // the server finds a few places per call
+  } catch {
+    $("#map-hint").textContent = "Couldn't load places";
   }
 }
 
@@ -380,7 +519,7 @@ $("#clear-done").addEventListener("click", async () => {
 const navLinks = [...document.querySelectorAll("nav a")];
 function markNav() {
   let on = "top";
-  for (const id of ["supply", "orders", "ops"]) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.35) { on = id; break; } }
+  for (const id of ["supply", "orders", "map", "ops"]) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.35) { on = id; break; } }
   if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = "supply";
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }
@@ -440,7 +579,7 @@ function finderEntries(q) {
     ["Switch person", openPeople],
     [state.filter === "mine" ? "Show all orders" : "Show my orders", () => setFilter(state.filter === "mine" ? "all" : "mine")],
     ["Refresh calendar", () => { loadCalendar(true); toast("Refreshing calendar…"); }],
-    ["Ops schedule", () => goTo("#ops")], ["Standing orders", () => goTo("#orders")], ["Supply run", () => goTo("#supply")],
+    ["Ops schedule", () => goTo("#ops")], ["Ops map", () => goTo("#map")], ["Standing orders", () => goTo("#orders")], ["Supply run", () => goTo("#supply")],
   ];
   if (state.list?.some(i => i.done)) acts.push(["Clear checked supplies", () => $("#clear-done").click()]);
   for (const [text, run] of acts) out.push({ kind: "Action", text, sub: "", run });
@@ -505,7 +644,7 @@ requestAnimationFrame(tick);
 loadState().then(() => { if (!state.me || !member(state.me)) openPeople(); else setMe(state.me); });
 loadCalendar();
 connectStream();
-setInterval(() => { renderHeader(); renderWeek(); renderRhythms(); }, 30000);
+setInterval(() => { renderHeader(); renderWeek(); renderRhythms(); renderMap(); }, 30000);
 setInterval(() => renderClock(new Date()), 1000);
 setInterval(() => loadCalendar(), 5 * 6e4);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadState(); loadCalendar(); } });

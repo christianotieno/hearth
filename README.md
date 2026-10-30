@@ -42,6 +42,19 @@ HEARTH_CALENDARS=Christian=https://calendar.google.com/calendar/ical/.../basic.i
 
 Treat these addresses like passwords: anyone who has one can read that calendar. `.env` is git-ignored.
 
+## Map
+
+The **Ops / Map** panel shows where this week's events happen, with a numbered pin per place and a pin for home. Click a pin, a row under the map, or an event's location in the schedule to fly to it.
+
+The map is drawn from files on the Mac mini, not a map service. Download them once, and again every few months to pick up changes:
+
+```sh
+brew install pmtiles
+./scripts/fetch-map.sh      # street detail around HEARTH_HOME, plus the country at low detail (about 55 MB)
+```
+
+The files go to `data/map/`, which is git-ignored. Event locations are turned into coordinates with OpenStreetMap's Nominatim. Only the location text is sent, never titles or times. Each address is looked up once and remembered in the database, and lookups are spaced one second apart as Nominatim asks.
+
 ## Household
 
 Each device picks who's using it the first time it opens Hearth. You can change this later with **Switch** in the sidebar. Chores can be assigned to one person or left for anyone, and each chore shows who last did it. Changes appear on every open screen within a second.
@@ -62,8 +75,11 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 | Path | What |
 |---|---|
 | `hearth/app.py` | API routes and live update stream (`/api/stream`) |
-| `hearth/db.py` | SQLite tables: members, rhythms, items |
+| `hearth/db.py` | SQLite tables: members, rhythms, items, places |
 | `hearth/calendar.py` | iCal fetch, recurrence expansion, 5-minute cache |
+| `hearth/places.py` | Event location lookups (Nominatim), cached in SQLite |
 | `hearth/static/` | The page (HTML/CSS/JS, no build step) and app icons |
+| `hearth/static/vendor/` | MapLibre GL 4.7.1, PMTiles 3.2.1 and label glyphs, kept local |
+| `scripts/fetch-map.sh` | Downloads the map files to `data/map/` |
 | `scripts/install-macos.sh` | Background service install |
 | `deploy/com.hearth.server.plist` | Service definition template |

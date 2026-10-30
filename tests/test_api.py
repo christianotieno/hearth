@@ -101,3 +101,60 @@ def test_parse_events_expands_recurrence_and_all_day():
 def test_parse_calendars():
     cals = parse_calendars("Christian=https://a/x.ics; Family=https://b/y.ics;broken")
     assert [(c.label, c.url) for c in cals] == [("Christian", "https://a/x.ics"), ("Family", "https://b/y.ics")]
+
+
+def test_places_finds_once_and_falls_back(tmp_path, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from hearth import places
+    from hearth.places import Geocoder
+
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(places.asyncio, "sleep", lambda s: real_sleep(0))  # skip the one-per-second wait
+    asked = []
+
+    def nominatim(request):
+        q = request.url.params["q"]
+        asked.append(q)
+        if q == "Rua de Santa Catarina 112, Porto":  # the venue name alone isn't known
+            return httpx.Response(200, json=[{"lat": "41.1468", "lon": "-8.6066"}])
+        return httpx.Response(200, json=[])
+
+    store = Store(tmp_path / "t.db")
+    geo = Geocoder(store, (41.15, -8.61), transport=httpx.MockTransport(nominatim))
+    wheres = ["Café Majestic, Rua de Santa Catarina 112, Porto", "Nowhere at all", "https://zoom.us/j/1"]
+    first = asyncio.run(geo.lookup(wheres))
+    assert first["places"] == {wheres[0]: {"lat": 41.1468, "lon": -8.6066}, wheres[1]: None}
+    assert first["pending"] == 0 and len(asked) == 3  # full text, without the venue, and the miss
+
+    again = asyncio.run(geo.lookup(wheres))
+    assert again["places"] == first["places"] and len(asked) == 3  # both answers came from the cache
+
+
+def test_places_budget_leaves_the_rest_pending(tmp_path):
+    import asyncio
+
+    import httpx
+
+    from hearth.places import Geocoder
+
+    ok = httpx.MockTransport(lambda r: httpx.Response(200, json=[{"lat": "1", "lon": "2"}]))
+    geo = Geocoder(Store(tmp_path / "t.db"), (41.15, -8.61), transport=ok)
+    geo._last = -10.0
+    res = asyncio.run(geo.lookup(["A", "B", "C"], budget=2))
+    assert len(res["places"]) == 2 and res["pending"] == 1
+
+
+def test_map_files_serve_byte_ranges(tmp_path):
+    (tmp_path / "map").mkdir()
+    (tmp_path / "map" / "city.pmtiles").write_bytes(bytes(range(100)))
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db", map_dir=tmp_path / "map")
+    client = TestClient(create_app(settings, Store(settings.db_path), CalendarFeed([], TZ)))
+
+    part = client.get("/map/city.pmtiles", headers={"Range": "bytes=10-19"})
+    assert part.status_code == 206 and part.content == bytes(range(10, 20))
+    assert client.get("/map/region.pmtiles").status_code == 404
+    assert client.get("/map/..%2Fhearth.pmtiles").status_code == 404
+    assert client.get("/api/places").json()["maps"] == ["city"]

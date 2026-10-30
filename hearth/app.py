@@ -1,4 +1,4 @@
-"""Hearth server: serves the control-room page, a small JSON API, and a live update stream."""
+"""Hearth server: serves the control-room page, a small JSON API, a live update stream and the local map."""
 
 import asyncio
 import json
@@ -12,10 +12,12 @@ from pydantic import BaseModel, Field
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
 from .db import Store
+from .places import Geocoder
 
 STATIC = Path(__file__).parent / "static"
 DATE = r"^\d{4}-\d{2}-\d{2}$"
 COLOR = r"^#[0-9a-fA-F]{6}$"
+MAPS = ("region", "city")  # region: whole country, low detail; city: street detail around home
 
 
 class MemberIn(BaseModel):
@@ -67,10 +69,11 @@ class Hub:
 
 
 def create_app(settings: Settings | None = None, store: Store | None = None,
-               feed: CalendarFeed | None = None) -> FastAPI:
+               feed: CalendarFeed | None = None, geocoder: Geocoder | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.db_path)
     feed = feed or CalendarFeed(settings.calendars, settings.tz)
+    geocoder = geocoder or Geocoder(store, settings.home)
     hub = Hub()
     app = FastAPI(title="Hearth", docs_url="/api/docs", redoc_url=None)
 
@@ -137,6 +140,20 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     @app.get("/api/calendar")
     async def calendar(refresh: bool = False):
         return await feed.events(force=refresh)
+
+    @app.get("/api/places")
+    async def places():
+        cal = await feed.events()
+        found = await geocoder.lookup([e["where"] for e in cal["events"] if e["where"]])
+        return {**found, "maps": [m for m in MAPS if (settings.map_dir / f"{m}.pmtiles").is_file()]}
+
+    @app.get("/map/{name}.pmtiles")
+    def map_tiles(name: str):
+        if name not in MAPS or not (settings.map_dir / f"{name}.pmtiles").is_file():
+            raise HTTPException(404, "No such map. Run scripts/fetch-map.sh")
+        # The map reads byte ranges of this file; FileResponse answers Range requests.
+        return FileResponse(settings.map_dir / f"{name}.pmtiles", media_type="application/octet-stream",
+                            headers={"Cache-Control": "max-age=86400"})
 
     @app.get("/api/stream")
     async def stream():

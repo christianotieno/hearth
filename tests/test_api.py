@@ -228,3 +228,88 @@ def test_trips_say_when_route_planner_is_down(tmp_path):
     store = Store(settings.db_path)
     client = TestClient(create_app(settings, store, FixedFeed([]), router=Router("http://valhalla", settings.home, transport=down)))
     assert client.get("/api/trips").json() == {"ready": False, "trips": {}}
+
+
+def test_checklist_shared_by_repeats_ticked_per_date(client):
+    me = client.post("/api/members", json={"name": "Christian"}).json()
+    letter = client.post("/api/checks", json={"uid": "gabby", "text": "Referral letter"}).json()
+    client.post("/api/checks", json={"uid": "gabby", "text": "Health card"})
+    client.put(f"/api/checks/{letter['id']}/done", json={"event": "gabby@2026-11-05", "done": True, "by": me["id"]})
+
+    checks = client.get("/api/state").json()["checks"]
+    assert [c["text"] for c in checks] == ["Referral letter", "Health card"]
+    assert checks[0]["done"] == {"gabby@2026-11-05": me["id"]}  # the next repeat starts unticked
+
+    client.put(f"/api/checks/{letter['id']}/done", json={"event": "gabby@2026-11-05", "done": False})
+    assert client.get("/api/state").json()["checks"][0]["done"] == {}
+
+    # Undo after removing brings the item back in place.
+    client.delete(f"/api/checks/{letter['id']}")
+    client.post("/api/checks", json={"id": letter["id"], "uid": "gabby", "text": "Referral letter", "at": letter["at"]})
+    assert [c["text"] for c in client.get("/api/state").json()["checks"]] == ["Referral letter", "Health card"]
+    assert client.put("/api/checks/nope/done", json={"event": "x", "done": True}).status_code == 404
+
+
+def test_weather_per_event(tmp_path):
+    from datetime import timedelta
+
+    import httpx
+
+    from hearth.places import Geocoder
+    from hearth.weather import Forecasts
+
+    day = (datetime.now(TZ) + timedelta(days=1)).date()
+    start = datetime(day.year, day.month, day.day, 9, tzinfo=TZ)
+    timed = {"id": "t", "uid": "t", "title": "Appointment", "start": start.isoformat(), "end": (start + timedelta(hours=2)).isoformat(),
+             "allDay": False, "where": "", "join": "", "calendar": "C"}
+    whole = {**timed, "id": "a", "uid": "a", "allDay": True, "start": day.isoformat(), "end": (day + timedelta(days=1)).isoformat()}
+    hours = [f"{day.isoformat()}T{h:02d}:00" for h in range(24)]
+    asked = []
+
+    def meteo(request):
+        asked.append(dict(request.url.params))
+        return httpx.Response(200, json={
+            "hourly": {"time": hours, "temperature_2m": [12.4] * 24, "weather_code": [61] * 24, "is_day": [1] * 24,
+                       "precipitation_probability": [70 if h == 10 else 10 for h in range(24)]},
+            "daily": {"time": [day.isoformat()], "weather_code": [3], "temperature_2m_max": [18.6],
+                      "temperature_2m_min": [9.2], "precipitation_probability_max": [30]}})
+
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db", home=(41.1496, -8.6109))
+    store = Store(settings.db_path)
+    client = TestClient(create_app(settings, store, FixedFeed([timed, whole]), Geocoder(store, settings.home),
+                                   forecasts=Forecasts(TZ, transport=httpx.MockTransport(meteo))))
+    w = client.get("/api/weather").json()
+    assert w["t"] == {"kind": "rain", "temp": 12, "rain": 70, "day": True, "umbrella": True}  # wettest hour of the event
+    assert w["a"] == {"kind": "cloud", "temp": 19, "low": 9, "rain": 30, "day": True, "umbrella": False}
+    assert len(asked) == 1 and asked[0]["latitude"] == "41.15"  # one rounded spot, fetched once
+
+
+def test_home_set_in_hearth_moves_routes(tmp_path):
+    import httpx
+
+    from hearth.routes import Router
+
+    starts = []
+
+    def valhalla(request):
+        if request.url.path == "/status":
+            return httpx.Response(200, json={})
+        starts.append(json.loads(request.content)["locations"][0])
+        return httpx.Response(400)
+
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db", home=(41.1496, -8.6109))
+    store = Store(settings.db_path)
+    router = Router("http://valhalla", settings.home, transport=httpx.MockTransport(valhalla))
+    client = TestClient(create_app(settings, store, FixedFeed([]), router=router))
+    assert client.get("/api/home").json()["set"] is False
+
+    client.put("/api/home", json={"name": "Rua X 10", "address": "Porto", "lat": 41.16, "lon": -8.63})
+    assert client.get("/api/places").json()["home"] == {"name": "Rua X 10", "address": "Porto", "lat": 41.16, "lon": -8.63, "set": True}
+    assert router.home == (41.16, -8.63)
+
+    # A restart keeps it.
+    again = create_app(settings, store, FixedFeed([]), router=Router("http://valhalla", settings.home))
+    assert TestClient(again).get("/api/home").json()["lat"] == 41.16
+
+    client.delete("/api/home")
+    assert client.get("/api/home").json()["set"] is False and router.home == (41.1496, -8.6109)

@@ -16,6 +16,7 @@ from .config import Settings, load_settings
 from .db import Store
 from .places import Geocoder, place_key
 from .routes import Router, leave_by, pick_mode
+from .weather import Forecasts
 
 STATIC = Path(__file__).parent / "static"
 DATE = r"^\d{4}-\d{2}-\d{2}$"
@@ -60,8 +61,32 @@ class ItemPatch(BaseModel):
     done: bool | None = None
 
 
+class CheckIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)  # set when restoring after undo
+    uid: str = Field(min_length=1, max_length=300)
+    text: str = Field(min_length=1, max_length=80)
+    at: int | None = None
+
+
+class CheckPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class TickIn(BaseModel):
+    event: str = Field(min_length=1, max_length=340)
+    done: bool
+    by: str | None = None
+
+
 class VenueIn(BaseModel):
     uid: str = Field(min_length=1, max_length=300)
+    name: str = Field(min_length=1, max_length=120)
+    address: str = Field(default="", max_length=300)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
+class HomeIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     address: str = Field(default="", max_length=300)
     lat: float = Field(ge=-90, le=90)
@@ -86,12 +111,18 @@ class Hub:
 
 def create_app(settings: Settings | None = None, store: Store | None = None,
                feed: CalendarFeed | None = None, geocoder: Geocoder | None = None,
-               router: Router | None = None) -> FastAPI:
+               router: Router | None = None, forecasts: Forecasts | None = None) -> FastAPI:
     settings = settings or load_settings()
     store = store or Store(settings.db_path)
     feed = feed or CalendarFeed(settings.calendars, settings.tz)
-    geocoder = geocoder or Geocoder(store, settings.home)
-    router = router or Router(settings.valhalla, settings.home)
+    # Home set in Hearth (Set home on the map) wins over HEARTH_HOME, which defaults to central Porto.
+    saved = store.get_pref("home")
+    here = {"home": (saved["lat"], saved["lon"]) if saved else settings.home}
+    geocoder = geocoder or Geocoder(store, here["home"])
+    router = router or Router(settings.valhalla, here["home"])
+    geocoder.home = here["home"]
+    router.move_home(here["home"])
+    forecasts = forecasts or Forecasts(settings.tz)
     hub = Hub()
     app = FastAPI(title="Hearth", docs_url="/api/docs", redoc_url=None)
 
@@ -150,6 +181,24 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     @app.delete("/api/items/{row_id}")
     def delete_item(row_id: str):
         return remove("items", row_id)
+
+    @app.post("/api/checks", status_code=201)
+    def add_check(body: CheckIn):
+        return changed(store.add_check(body.uid, body.text.strip(), body.id, body.at))
+
+    @app.patch("/api/checks/{row_id}")
+    def edit_check(row_id: str, body: CheckPatch):
+        return patch("checks", row_id, body)
+
+    @app.delete("/api/checks/{row_id}")
+    def delete_check(row_id: str):
+        return remove("checks", row_id)
+
+    @app.put("/api/checks/{row_id}/done")
+    def tick_check(row_id: str, body: TickIn):
+        if not store.tick(row_id, body.event, body.done, body.by):
+            raise HTTPException(404, "No such check")
+        return changed({"ok": True})
 
     @app.post("/api/items/clear-done")
     def clear_done():
@@ -221,10 +270,48 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         modes, out = store.modes(), {}
         for e, dest in await located(await week()):
             chosen = modes.get(e["uid"])
-            trip = await router.summary(dest, pick_mode(settings.home, dest, chosen))
+            trip = await router.summary(dest, pick_mode(here["home"], dest, chosen))
             if trip:
                 out[e["id"]] = trip_info(e, trip, chosen)
         return {"ready": True, "trips": out}
+
+    def move_home(home: tuple[float, float]) -> None:
+        here["home"] = geocoder.home = home
+        router.move_home(home)
+
+    @app.get("/api/home")
+    def get_home():
+        saved = store.get_pref("home")
+        return {**(saved or {"name": "Central Porto", "address": "", "lat": settings.home[0], "lon": settings.home[1]}),
+                "set": bool(saved)}
+
+    @app.put("/api/home")
+    def set_home(body: HomeIn):
+        home = {"name": body.name.strip(), "address": body.address.strip(), "lat": body.lat, "lon": body.lon}
+        store.set_pref("home", home)
+        move_home((body.lat, body.lon))
+        return changed({**home, "set": True}, "calendar")
+
+    @app.delete("/api/home")
+    def clear_home():
+        store.set_pref("home", None)
+        move_home(settings.home)
+        return changed(get_home(), "calendar")
+
+    @app.get("/api/weather")
+    async def weather():
+        """The forecast for each upcoming event, at its place if known, otherwise at home."""
+        cal = await week()
+        found = await geocoder.lookup([e["where"] for e in cal["events"] if e["where"]], budget=0)
+        now = datetime.now(settings.tz)
+        events = []
+        for e in cal["events"]:
+            end = datetime.fromisoformat(e["end"]) if not e["allDay"] else None
+            if end and end <= now:
+                continue
+            at = found["places"].get(e["where"]) if e["where"] else None
+            events.append((e, (at["lat"], at["lon"]) if at else here["home"]))
+        return await forecasts.for_events(events)
 
     @app.get("/api/route")
     async def route(event: str):
@@ -234,7 +321,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             raise HTTPException(404, "That event has no known place, or it has started")
         e, dest = match
         chosen = store.modes().get(e["uid"])
-        trip = await router.route(dest, pick_mode(settings.home, dest, chosen))
+        trip = await router.route(dest, pick_mode(here["home"], dest, chosen))
         if not trip:
             raise HTTPException(503, "The route planner isn't answering yet")
         return {**trip, **trip_info(e, trip, chosen), "to": {"lat": dest[0], "lon": dest[1], "where": e["where"]}}
@@ -243,7 +330,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     async def places():
         cal = await week()
         found = await geocoder.lookup([e["where"] for e in cal["events"] if e["where"]])
-        return {**found, "maps": [m for m in MAPS if (settings.map_dir / f"{m}.pmtiles").is_file()]}
+        return {**found, "home": get_home(), "maps": [m for m in MAPS if (settings.map_dir / f"{m}.pmtiles").is_file()]}
 
     @app.get("/map/{name}.pmtiles")
     def map_tiles(name: str):

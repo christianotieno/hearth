@@ -1,5 +1,6 @@
-"""SQLite storage for household members, standing orders (rhythms), the supply list, found places and venues."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list, event checklists, found places and venues."""
 
+import json
 import secrets
 import sqlite3
 import threading
@@ -29,6 +30,22 @@ CREATE TABLE IF NOT EXISTS items (
     at   INTEGER NOT NULL,      -- ms since epoch, list order
     by   TEXT                   -- member id who added it
 );
+CREATE TABLE IF NOT EXISTS checks (
+    id   TEXT PRIMARY KEY,
+    uid  TEXT NOT NULL,         -- calendar event UID: a repeating event keeps one list
+    text TEXT NOT NULL,
+    at   INTEGER NOT NULL       -- ms since epoch, list order
+);
+CREATE TABLE IF NOT EXISTS checks_done (
+    check_id TEXT NOT NULL,
+    event    TEXT NOT NULL,     -- event id (UID + start): ticks start fresh on each repeat
+    by       TEXT,              -- member id who ticked it
+    PRIMARY KEY (check_id, event)
+);
+CREATE TABLE IF NOT EXISTS prefs (
+    key   TEXT PRIMARY KEY,     -- e.g. 'home'
+    value TEXT NOT NULL         -- JSON
+);
 CREATE TABLE IF NOT EXISTS places (
     key TEXT PRIMARY KEY,       -- normalised event location text
     lat REAL,                   -- NULL = looked up, nothing found
@@ -52,6 +69,7 @@ TABLES = {
     "members": ("name", "color"),
     "rhythms": ("name", "every", "last", "owner", "last_by"),
     "items": ("text", "done", "by"),
+    "checks": ("text",),
 }
 
 
@@ -85,10 +103,17 @@ class Store:
         items = self._rows("SELECT * FROM items ORDER BY at")
         for item in items:
             item["done"] = bool(item["done"])
+        checks = self._rows("SELECT * FROM checks ORDER BY at")
+        done: dict[str, dict] = {}
+        for row in self._rows("SELECT * FROM checks_done"):
+            done.setdefault(row["check_id"], {})[row["event"]] = row["by"]
+        for check in checks:
+            check["done"] = done.get(check["id"], {})  # event id -> who ticked it
         return {
             "members": self._rows("SELECT * FROM members ORDER BY created"),
             "rhythms": self._rows("SELECT * FROM rhythms ORDER BY created"),
             "items": items,
+            "checks": checks,
         }
 
     def get(self, table: str, row_id: str) -> dict | None:
@@ -115,6 +140,20 @@ class Store:
         self._write("INSERT OR REPLACE INTO items (id, text, done, at, by) VALUES (:id, :text, :done, :at, :by)", row)
         return row
 
+    def add_check(self, uid: str, text: str, row_id: str | None = None, at: int | None = None) -> dict:
+        row = {"id": row_id or new_id(), "uid": uid, "text": text, "at": at or now_ms()}
+        self._write("INSERT OR REPLACE INTO checks (id, uid, text, at) VALUES (:id, :uid, :text, :at)", row)
+        return {**row, "done": {}}
+
+    def tick(self, check_id: str, event: str, done: bool, by: str | None = None) -> bool:
+        if not self.get("checks", check_id):
+            return False
+        if done:
+            self._write("INSERT OR REPLACE INTO checks_done (check_id, event, by) VALUES (?, ?, ?)", (check_id, event, by))
+        else:
+            self._write("DELETE FROM checks_done WHERE check_id = ? AND event = ?", (check_id, event))
+        return True
+
     def update(self, table: str, row_id: str, fields: dict) -> dict | None:
         fields = {k: v for k, v in fields.items() if k in TABLES[table]}
         if fields:
@@ -129,10 +168,23 @@ class Store:
             self._write("UPDATE rhythms SET owner = NULL WHERE owner = ?", (row_id,))
             self._write("UPDATE rhythms SET last_by = NULL WHERE last_by = ?", (row_id,))
             self._write("UPDATE items SET by = NULL WHERE by = ?", (row_id,))
+            self._write("UPDATE checks_done SET by = NULL WHERE by = ?", (row_id,))
+        if table == "checks":
+            self._write("DELETE FROM checks_done WHERE check_id = ?", (row_id,))
         return self._write(f"DELETE FROM {table} WHERE id = ?", (row_id,)) > 0
 
     def clear_done_items(self) -> int:
         return self._write("DELETE FROM items WHERE done = 1")
+
+    def get_pref(self, key: str):
+        rows = self._rows("SELECT value FROM prefs WHERE key = ?", (key,))
+        return json.loads(rows[0]["value"]) if rows else None
+
+    def set_pref(self, key: str, value) -> None:
+        if value is None:
+            self._write("DELETE FROM prefs WHERE key = ?", (key,))
+        else:
+            self._write("INSERT OR REPLACE INTO prefs (key, value) VALUES (?, ?)", (key, json.dumps(value)))
 
     def get_place(self, key: str) -> dict | None:
         rows = self._rows("SELECT * FROM places WHERE key = ?", (key,))

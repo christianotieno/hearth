@@ -65,6 +65,14 @@ Routes come from Valhalla, an OpenStreetMap route planner running in the media s
 
 An event with no location in Google Calendar shows **+ Add venue**. Search for the place, pick it, and Hearth remembers it for that event and every repeat of it. **Change venue** in the directions corrects a location that Google Calendar has wrong. Venues live in Hearth's database; Google Calendar isn't changed. Searching sends only the typed text to OpenStreetMap, and only when you press Search.
 
+### Event weather
+
+Each upcoming event shows the forecast under its time: conditions, temperature, and the chance of rain when it's 20% or more. The rain chance is the wettest hour of the event's first six hours; at 50% or more the event gets an **Umbrella** tag. The forecast is for the event's place when Hearth knows it, otherwise for home. It comes from Open-Meteo (free, no key), with coordinates rounded to about 1 km.
+
+### Checklists
+
+Every event has **+ Checklist** for things to bring or do: the referral letter, the laptop charger. A repeating event keeps one list for every repeat, and ticks start fresh each time. Ticks show who did them, and the "Next up" card counts what's left.
+
 ## Household
 
 Each device picks who's using it the first time it opens Hearth. You can change this later with **Switch** in the sidebar. Chores can be assigned to one person or left for anyone, and each chore shows who last did it. Changes appear on every open screen within a second.
@@ -85,10 +93,11 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 | Path | What |
 |---|---|
 | `hearth/app.py` | API routes and live update stream (`/api/stream`) |
-| `hearth/db.py` | SQLite tables: members, rhythms, items, places, venues, travel modes |
+| `hearth/db.py` | SQLite tables: members, rhythms, items, checklists, places, venues, travel modes |
 | `hearth/calendar.py` | iCal fetch, recurrence expansion, 5-minute cache |
 | `hearth/places.py` | Event location lookups and venue search (Nominatim), cached in SQLite |
 | `hearth/routes.py` | Travel times and directions from Valhalla |
+| `hearth/weather.py` | Forecast per event from Open-Meteo |
 | `hearth/static/` | The page (HTML/CSS/JS, no build step) and app icons |
 | `hearth/static/vendor/` | MapLibre GL 4.7.1, PMTiles 3.2.1 and label glyphs, kept local |
 | `scripts/fetch-map.sh` | Downloads the map files to `data/map/` |

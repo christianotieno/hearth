@@ -84,6 +84,10 @@ class Router:
         self._cache[(round(dest[0], 5), round(dest[1], 5), mode)] = (time.time(), trip)
         return trip
 
+    def move_home(self, home: tuple[float, float]) -> None:
+        self.home = home
+        self._cache.clear()  # every trip started from the old home
+
     async def summary(self, dest: tuple[float, float], mode: str) -> dict | None:
         hit = self._cache.get((round(dest[0], 5), round(dest[1], 5), mode))
         if hit and time.time() - hit[0] < CACHE_SECONDS:

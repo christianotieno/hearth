@@ -225,3 +225,25 @@ form.add select { background: rgb(0 0 0 / .3); border: 1px solid var(--line-stro
 .swatches input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .swatches label:has(input:checked) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .swatches label:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
+
+/* ---------- Finder ---------- */
+.btn kbd { font-family: var(--num); font-size: 11px; color: var(--faint); margin-left: 4px; }
+@media (hover: none) { .btn kbd { display: none; } }
+.overlay.finder { place-items: start center; padding-top: max(10vh, 16px, env(safe-area-inset-top, 0px)); }
+.dialog.find { width: min(580px, 100%); gap: 0; padding: 0; }
+#find-q { width: 100%; background: transparent; border: 0; border-bottom: 1px solid var(--line-strong); padding: 16px 18px; font-size: 16px; outline: none; }
+#find-q::placeholder { color: var(--faint); }
+.find-list { list-style: none; margin: 0; padding: 6px 0; max-height: min(52vh, 440px); overflow-y: auto; overscroll-behavior: contain; }
+.find-list li { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 8px 18px 8px 16px; border-left: 2px solid transparent; cursor: pointer; }
+.find-list li[aria-selected="true"] { background: var(--card-hi); border-left-color: var(--copper); }
+.find-list .label { color: var(--faint); font-size: 7.5px; }
+.find-text { font-weight: 600; overflow-wrap: anywhere; }
+.find-text mark { background: none; color: var(--copper); }
+.find-sub { font-size: 12px; color: var(--faint); white-space: nowrap; }
+.find-new .find-text, .find-action .find-text { font-weight: 500; color: var(--dim); }
+.find-foot { display: flex; gap: 16px; padding: 10px 18px; border-top: 1px solid var(--line); color: var(--faint); }
+@media (hover: none) { .find-foot { display: none; } }
+@media (max-width: 480px) { .find-list li { grid-template-columns: minmax(0, 1fr) auto; } .find-list .label { display: none; } }
+@keyframes flash { from { background: var(--copper-soft); box-shadow: inset 2px 0 0 var(--copper); } to { background: transparent; box-shadow: inset 2px 0 0 transparent; } }
+.flash { animation: flash 1.8s ease-out; }
+@media (prefers-reduced-motion: reduce) { .flash { animation-duration: .01s; } }

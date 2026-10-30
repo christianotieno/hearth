@@ -43,7 +43,7 @@
       <div class="crumb"><span class="slash">//</span><span class="label">Hearth / Home systems — HRTH-01</span></div>
       <div class="title-row">
         <h1>Home / Overview.</h1>
-        <div class="actions"><a class="btn" href="#orders" data-focus="rh-name">Add order</a><a class="btn" href="#supply" data-focus="li-text">Add supply</a></div>
+        <div class="actions"><button class="btn" type="button" id="find-open" aria-keyshortcuts="Meta+K Control+K /">Find <kbd>⌘K</kbd></button><a class="btn" href="#orders" data-focus="rh-name">Add order</a><a class="btn" href="#supply" data-focus="li-text">Add supply</a></div>
       </div>
       <p class="sub" id="brief">Schedule, standing orders and supplies.</p>
     </div>
@@ -114,6 +114,15 @@
       <div class="swatches" id="swatches" role="radiogroup" aria-label="Colour"></div>
       <button class="rbtn" type="submit">Add</button>
     </form>
+  </div>
+</div>
+
+<div class="overlay finder" id="finder" hidden>
+  <div class="dialog find" role="dialog" aria-modal="true" aria-label="Find">
+    <input type="text" id="find-q" placeholder="Find chores, supplies, events, actions…" autocomplete="off" autocapitalize="off" spellcheck="false"
+           role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list">
+    <ul class="find-list" id="find-list" role="listbox" aria-label="Results"></ul>
+    <div class="find-foot label"><span>↑↓ Move</span><span>↵ Open</span><span>Esc Close</span></div>
   </div>
 </div>
 

@@ -251,7 +251,7 @@ function renderWeek() {
         const time = e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`;
         const tag = many ? `<span class="ev-cal">${esc(e.calendar)}</span>` : "";
         const join = e.join && e.end > now ? `<a class="join" href="${esc(e.join)}" target="_blank" rel="noopener">Join ↗</a>` : "<span></span>";
-        html += `<div class="ev ${cls}"><span class="ev-time">${time}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? `<div class="ev-meta">${esc(e.where)}</div>` : ""}</div>${join}</div>`;
+        html += `<div class="ev ${cls}" data-i="${state.events.indexOf(e)}"><span class="ev-time">${time}</span><div><span class="ev-title">${esc(e.title)}</span>${tag}${e.where ? `<div class="ev-meta">${esc(e.where)}</div>` : ""}</div>${join}</div>`;
       }
       html += `</div>`;
     }
@@ -308,12 +308,13 @@ function renderRhythms() {
     </li>`;
   }).join("");
 }
-document.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => {
-  if (b.dataset.filter === "mine" && !state.me) return openPeople();
-  state.filter = b.dataset.filter; store.set("hearth.filter", state.filter);
-  document.querySelectorAll("[data-filter]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+function setFilter(f) {
+  if (f === "mine" && !state.me) return openPeople();
+  state.filter = f; store.set("hearth.filter", f);
+  document.querySelectorAll("[data-filter]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.filter === f)));
   renderRhythms(); renderHeader();
-}));
+}
+document.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => setFilter(b.dataset.filter)));
 
 let toastTimer, undoFn;
 function toast(msg, undo) {
@@ -385,6 +386,115 @@ function markNav() {
 }
 addEventListener("scroll", markNav, { passive: true });
 document.querySelectorAll("[data-focus]").forEach(a => a.addEventListener("click", () => setTimeout(() => document.getElementById(a.dataset.focus)?.focus({ preventScroll: true }), 300)));
+
+/* ---------- Finder (⌘K or /) ---------- */
+/* Subsequence match: every query character must appear in order. Runs of adjacent characters and
+   matches at word starts score higher, so "wp" finds "Water the plants" ahead of "Swap filter". */
+function fuzzy(q, text) {
+  const t = text.toLowerCase(), hits = [];
+  let score = t.startsWith(q) ? 8 : t.includes(q) ? 4 : 0, from = 0, run = 0;
+  for (const ch of q) {
+    const i = t.indexOf(ch, from); if (i < 0) return null;
+    run = hits.length && i === from ? run + 1 : 0;
+    score += 1 + run * 2 + (i === 0 || /[\s\-_/·,.(]/.test(t[i - 1]) ? 3 : 0) - Math.min(2, (i - from) * .15);
+    hits.push(i); from = i + 1;
+  }
+  return { score: score - t.length * .01, hits };
+}
+const marked = (text, hits = []) => { const h = new Set(hits); return [...text].map((c, i) => h.has(i) ? `<mark>${esc(c)}</mark>` : esc(c)).join(""); };
+
+function flash(el) {
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+function goTo(sel) { flash(document.querySelector(sel)); }
+function goToRhythm(id) {
+  const sel = `.r[data-id="${CSS.escape(id)}"]`;
+  if (!document.querySelector(sel)) setFilter("all");
+  goTo(sel);
+}
+function goToForm(section, input, value) {
+  goTo(`#${section}`);
+  const el = document.getElementById(input);
+  if (value != null) el.value = value;
+  setTimeout(() => el.focus({ preventScroll: true }), 300);
+}
+
+function finderEntries(q) {
+  const now = new Date(), out = [];
+  if (state.rhythms) for (const r of [...state.rhythms].sort((a, b) => rank[a.st.state] - rank[b.st.state] || a.st.fill - b.st.fill)) {
+    const by = member(r.owner);
+    out.push({ kind: "Order", text: r.name, sub: `${r.st.label}${by ? ` · ${by.name}` : ""}`, run: () => goToRhythm(r.id) });
+  }
+  if (state.list) for (const i of state.list)
+    out.push({ kind: "Supply", text: i.text, sub: i.done ? "Checked" : "On the run", run: () => goTo(`#list .item[data-id="${CSS.escape(i.id)}"]`) });
+  if (state.events) state.events.forEach((e, n) => {
+    if (e.end <= now) return;
+    const day = dayDiff(now, e.start) <= 0 ? "Today" : dayDiff(now, e.start) === 1 ? "Tomorrow" : e.start.toLocaleDateString([], { weekday: "long" });
+    out.push({ kind: "Event", text: e.title, sub: `${day} · ${e.allDay ? "All day" : hm(e.start)}`, run: () => goTo(`#week .ev[data-i="${n}"]`) });
+  });
+  const acts = [
+    ["Add order", () => goToForm("orders", "rh-name")],
+    ["Add supply", () => goToForm("supply", "li-text")],
+    ["Switch person", openPeople],
+    [state.filter === "mine" ? "Show all orders" : "Show my orders", () => setFilter(state.filter === "mine" ? "all" : "mine")],
+    ["Refresh calendar", () => { loadCalendar(true); toast("Refreshing calendar…"); }],
+    ["Ops schedule", () => goTo("#ops")], ["Standing orders", () => goTo("#orders")], ["Supply run", () => goTo("#supply")],
+  ];
+  if (state.list?.some(i => i.done)) acts.push(["Clear checked supplies", () => $("#clear-done").click()]);
+  for (const [text, run] of acts) out.push({ kind: "Action", text, sub: "", run });
+
+  if (!q) return out.filter(e => e.kind !== "Supply" || e.sub !== "Checked").slice(0, 40);
+  const res = out.map(e => ({ ...e, m: fuzzy(q, e.text) })).filter(e => e.m).sort((a, b) => b.m.score - a.m.score).slice(0, 40);
+  const raw = $("#find-q").value.trim();
+  res.push({ kind: "New", text: `Add “${raw}” to the supply run`, sub: "", run: async () => {
+    try { await api("POST", "/api/items", { text: raw.slice(0, 80), by: state.me }); toast(`Added ${raw}`); } catch { fail(); }
+  } });
+  res.push({ kind: "New", text: `New standing order “${raw}”`, sub: "", run: () => goToForm("orders", "rh-name", raw.slice(0, 60)) });
+  return res;
+}
+
+const finder = { items: [], active: 0 };
+function renderFinder() {
+  const q = $("#find-q").value.toLowerCase().replace(/\s+/g, "");
+  finder.items = finderEntries(q); finder.active = 0;
+  $("#find-list").innerHTML = finder.items.map((e, i) => `
+    <li role="option" id="find-${i}" data-i="${i}" class="find-${e.kind.toLowerCase()}">
+      <span class="label">${e.kind}</span><span class="find-text">${marked(e.text, e.m?.hits)}</span>${e.sub ? `<span class="find-sub">${esc(e.sub)}</span>` : ""}
+    </li>`).join("");
+  setActive(0);
+}
+function setActive(i) {
+  const n = finder.items.length; if (!n) return;
+  finder.active = (i + n) % n;
+  document.querySelectorAll("#find-list [role=option]").forEach((li, k) => li.setAttribute("aria-selected", String(k === finder.active)));
+  $("#find-q").setAttribute("aria-activedescendant", `find-${finder.active}`);
+  document.getElementById(`find-${finder.active}`)?.scrollIntoView({ block: "nearest" });
+}
+function openFinder() {
+  if (!$("#people").hidden) return;
+  if (state.rhythms) visibleRhythms();
+  $("#finder").hidden = false; $("#find-q").value = ""; renderFinder(); $("#find-q").focus();
+}
+function closeFinder() { $("#finder").hidden = true; }
+function runFinder(i) { const e = finder.items[i]; if (!e) return; closeFinder(); e.run(); }
+
+$("#find-open").addEventListener("click", openFinder);
+$("#find-q").addEventListener("input", renderFinder);
+$("#find-q").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); setActive(finder.active + 1); }
+  else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) { e.preventDefault(); setActive(finder.active - 1); }
+  else if (e.key === "Enter") { e.preventDefault(); runFinder(finder.active); }
+});
+$("#find-list").addEventListener("mousemove", e => { const li = e.target.closest("[data-i]"); if (li && +li.dataset.i !== finder.active) setActive(+li.dataset.i); });
+$("#find-list").addEventListener("click", e => { const li = e.target.closest("[data-i]"); if (li) runFinder(+li.dataset.i); });
+$("#finder").addEventListener("click", e => { if (e.target === e.currentTarget) closeFinder(); });
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return $("#finder").hidden ? openFinder() : closeFinder(); }
+  if (e.key === "Escape" && !$("#finder").hidden) return closeFinder();
+  if (e.key === "/" && $("#finder").hidden && !e.target.closest("input, select, textarea, [contenteditable]")) { e.preventDefault(); openFinder(); }
+});
 
 /* ---------- Boot ---------- */
 state.me = store.get("hearth.me");

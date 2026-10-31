@@ -55,25 +55,27 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 
 ## Desktop theme
 
-`./scripts/install-desktop.sh http://<mac-mini-address>:8787` gives any Mac that uses Hearth the same look:
+`./scripts/install-desktop.sh` gives a Mac the Hearth look:
 
-- **macOS:** dark mode, an orange accent with a copper highlight, a wallpaper drawn to the screen's resolution, and a screen saver made from it that drifts slowly under an ember glow.
+- **macOS:** dark mode, an orange accent with a copper highlight, the Michroma and Barlow fonts, a wallpaper drawn to the screen's resolution, and a screen saver made from it that drifts slowly under an ember glow.
 - **iTerm2:** a "Hearth" profile, set as the default. It inherits your Default profile's font and changes only the colours.
 - **Ghostty:** installs Ghostty and its fonts, then links the Hearth theme and config from `desktop/ghostty` into `~/.config/ghostty`. A config that's already there is kept as `config.hearth-backup`.
 - **Shell:** sources `desktop/hearth.zsh` from `~/.zshrc`, which recolours p10k, bat and fzf to the terminal palette.
-- **Übersicht:** installs Übersicht, the Michroma and Barlow fonts, and a desktop HUD made of these panels:
-  - **Home:** this week, standing orders and the supply run, from Hearth.
-  - **Weather:** from Open-Meteo, no key needed. Set the place in `desktop/hearth.widget/lib/hud.jsx`.
-  - **Clock:** a centre clock under the sun's arc.
-  - **Timeline:** the next 48 hours, with nights shaded.
-  - **System, Network and Power:** this Mac's own stats, including Tailscale.
-  - **Now playing:** Music or Spotify. macOS asks once whether Übersicht may control them.
+
+Add `--panels http://<mac-mini-address>:8787` to also install Übersicht and a desktop HUD that reads your Hearth server. Leave it off on a Mac that has its own panels, such as the mini. The HUD has these panels:
+
+- **Home:** this week, standing orders and the supply run, from Hearth.
+- **Weather:** from Open-Meteo, no key needed. Set the place in `desktop/hearth.widget/lib/hud.jsx`.
+- **Clock:** a centre clock under the sun's arc.
+- **Timeline:** the next 48 hours, with nights shaded.
+- **System, Network and Power:** this Mac's own stats, including Tailscale.
+- **Now playing:** Music or Spotify. macOS asks once whether Übersicht may control them.
 
 Press **Control-Option-Command-H** to hide or show every panel, or run `hud`, `hud on` or `hud off` in a terminal. The wallpaper stays, hidden panels stop polling, and the choice survives a restart. Sparklines record nothing while hidden. macOS may ask once whether `hud-hotkey` can control Übersicht.
 
 If the mini's `.local` name doesn't resolve, use its IP address. To change the address later, edit `~/.config/hearth/url`. Hearth and weather data are cached in `~/.cache/hearth`, so the panels share one copy. After editing a widget, restart Übersicht to see the change.
 
-Remove it with `./scripts/install-desktop.sh --uninstall`.
+Run `./desktop/check-setup.sh` to see what a Mac has and what's missing. It changes nothing. Remove the theme with `./scripts/install-desktop.sh --uninstall`.
 
 For an iPhone wallpaper, build `desktop/wallpaper.swift` and pass your phone's screen size, such as `./wallpaper hearth-iphone.png 1170 2532` for an iPhone 14. In portrait the brand sits higher, clear of the lock screen buttons and the dock.
 

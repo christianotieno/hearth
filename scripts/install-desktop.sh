@@ -1,8 +1,10 @@
 #!/bin/zsh
-# Dresses a Mac in Hearth's theme: dark mode, copper accent, wallpaper, an iTerm2 "Hearth" profile,
-# shell colours (p10k, bat, fzf) and an Übersicht desktop widget that reads the household's Hearth.
-# Run on any Mac that uses Hearth:  ./scripts/install-desktop.sh http://<mac-mini-address>:8787
-# Remove with:                       ./scripts/install-desktop.sh --uninstall
+# Dresses a Mac in the Hearth theme: dark mode, copper accent, wallpaper, screen saver, Ghostty, an iTerm2
+# "Hearth" profile and shell colours (p10k, bat, fzf). --panels adds the Übersicht desktop HUD, which reads
+# a Hearth server, and its hide/show hotkey. Leave it off on a Mac that has its own panels.
+# Theme only:        ./scripts/install-desktop.sh
+# Theme and panels:  ./scripts/install-desktop.sh --panels http://<mac-mini-address>:8787
+# Remove with:       ./scripts/install-desktop.sh --uninstall
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +24,8 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
   rm -f "$HOTKEY_PLIST" "$CONF/hud-hotkey"
   rm -rf "$HOME/Library/Screen Savers/Hearth.saver"
-  rm -f "$WIDGETS/hearth.widget"
+  # Only our own link: a Mac can have panels of its own under the same name.
+  [[ "$(readlink "$WIDGETS/hearth.widget" 2>/dev/null)" == "$ROOT/desktop/hearth.widget" ]] && rm "$WIDGETS/hearth.widget"
   if [[ -f "$CONF/iterm-default-guid" ]]; then
     defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string "$(cat "$CONF/iterm-default-guid")"
   fi
@@ -37,16 +40,22 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   exit 0
 fi
 
-URL="${1:-${HEARTH_URL:-}}"
-[[ -n "$URL" ]] || { echo "Usage: $0 http://<mac-mini-address>:8787"; exit 1; }
-URL="${URL%/}"
-curl -fsm 4 "$URL/api/state" >/dev/null || echo "Warning: no Hearth at $URL right now. The widget will keep trying."
+USAGE="Usage: $0 [--panels http://<mac-mini-address>:8787]"
+PANELS=""
+if [[ "${1:-}" == "--panels" ]]; then
+  URL="${2:-${HEARTH_URL:-}}"
+  [[ -n "$URL" ]] || { echo "$USAGE"; exit 1; }
+  URL="${URL%/}"
+  PANELS=1
+elif [[ -n "${1:-}" ]]; then
+  echo "$USAGE"
+  exit 1
+fi
 mkdir -p "$CONF"
-print -r -- "$URL" > "$CONF/url"
 
-echo "→ Fonts and Übersicht"
+echo "→ Fonts"
 command -v brew >/dev/null || { echo "Homebrew is required: https://brew.sh"; exit 1; }
-for cask in font-michroma font-barlow font-barlow-semi-condensed ubersicht; do
+for cask in font-michroma font-barlow font-barlow-semi-condensed; do
   brew list --cask "$cask" &>/dev/null || brew install --cask "$cask"
 done
 
@@ -87,19 +96,23 @@ echo "→ Shell colours"
 touch ~/.zshrc
 grep -q "$MARK\$" ~/.zshrc || print -r -- "$SOURCE_LINE" >> ~/.zshrc
 
-echo "→ Desktop widget"
-mkdir -p "$WIDGETS"
-ln -sfn "$ROOT/desktop/hearth.widget" "$WIDGETS/hearth.widget"
-osascript -e 'tell application "System Events" to if not (exists login item "Übersicht") then make login item at end with properties {path:"/Applications/Übersicht.app", hidden:true}' >/dev/null
-# Übersicht doesn't watch inside a symlinked folder, so restart it to pick up new or changed widgets.
-osascript -e 'tell application "Übersicht" to quit' 2>/dev/null || true
-sleep 1
-open -a "Übersicht"
+if [[ -n "$PANELS" ]]; then
+  echo "→ Desktop panels"
+  curl -fsm 4 "$URL/api/state" >/dev/null || echo "Warning: no Hearth at $URL right now. The panels will keep trying."
+  print -r -- "$URL" > "$CONF/url"
+  brew list --cask ubersicht &>/dev/null || brew install --cask ubersicht
+  mkdir -p "$WIDGETS"
+  ln -sfn "$ROOT/desktop/hearth.widget" "$WIDGETS/hearth.widget"
+  osascript -e 'tell application "System Events" to if not (exists login item "Übersicht") then make login item at end with properties {path:"/Applications/Übersicht.app", hidden:true}' >/dev/null
+  # Übersicht doesn't watch inside a symlinked folder, so restart it to pick up new or changed widgets.
+  osascript -e 'tell application "Übersicht" to quit' 2>/dev/null || true
+  sleep 1
+  open -a "Übersicht"
 
-echo "→ HUD hotkey (Control-Option-Command-H)"
-swiftc -O -o "$CONF/hud-hotkey" "$ROOT/desktop/hud-hotkey.swift"
-mkdir -p "$(dirname "$HOTKEY_PLIST")"
-cat > "$HOTKEY_PLIST" <<PLIST
+  echo "→ HUD hotkey (Control-Option-Command-H)"
+  swiftc -O -o "$CONF/hud-hotkey" "$ROOT/desktop/hud-hotkey.swift"
+  mkdir -p "$(dirname "$HOTKEY_PLIST")"
+  cat > "$HOTKEY_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -116,8 +129,9 @@ cat > "$HOTKEY_PLIST" <<PLIST
 </dict>
 </plist>
 PLIST
-launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$HOTKEY_PLIST"
+  launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$HOTKEY_PLIST"
+fi
 
 echo
 echo "Done. Quit and reopen iTerm2 so new windows open with the Hearth profile."

@@ -1,12 +1,12 @@
-// WEATHER / <PLACE>: now, the next 12 hours in two-hour steps, and five days with each day's
+// WEATHER / <Hearth's place>: now, the next 12 hours in two-hour steps, and five days with each day's
 // range drawn against the week's. Open-Meteo, refetched every 15 minutes (see FEEDS.wx).
 import { css } from "uebersicht";
-import { SH, FEEDS, lines, keep, PLACE, C, F, S, panel, Head, Icon, sky, pad, WD, dayDiff, parseDay } from "./lib/hud.jsx";
+import { SH, FEEDS, lines, keep, C, F, S, panel, Head, Icon, sky, pad, WD, dayDiff, parseDay } from "./lib/hud.jsx";
 
 export const refreshFrequency = 60000;
-export const command = `${SH}${FEEDS.wx}`;
-export const initialState = { wx: null, ok: null };
-export const updateState = keep(out => ({ wx: lines(out)[0] }));
+export const command = `${SH}${FEEDS.state}\n${FEEDS.wx}`;
+export const initialState = { state: null, wx: null, ok: null };
+export const updateState = keep(out => { const [state, wx] = lines(out); return { state, wx }; });
 export const className = css`top: 48px; left: 336px; width: 264px;`;
 
 const s = {
@@ -20,8 +20,9 @@ const s = {
   track: css`position: relative; height: 2px; background: ${C.line};`,
 };
 
-export const render = ({ wx, ok }) => {
-  if (!wx?.current) return <div className={panel}><Head title={`Weather / ${PLACE.name}`} meta={ok === false ? "Offline" : "Loading"} live={ok !== false} /></div>;
+export const render = ({ state, wx, ok }) => {
+  const title = `Weather / ${state?.place || "Home"}`;
+  if (!wx?.current) return <div className={panel}><Head title={title} meta={ok === false ? "Offline" : "Loading"} live={ok !== false} /></div>;
   const now = new Date(), cur = wx.current, d = wx.daily, h = wx.hourly;
   const first = h.time.findIndex(t => new Date(t) >= new Date(now.getTime() - 36e5));
   const hours = [0, 2, 4, 6, 8, 10].map(k => first + k).filter(i => i >= 0 && i < h.time.length);
@@ -31,7 +32,7 @@ export const render = ({ wx, ok }) => {
 
   return (
     <div className={panel}>
-      <Head title={`Weather / ${PLACE.name}`} />
+      <Head title={title} />
       <div className={s.now}>
         <Icon code={cur.weather_code} day={!!cur.is_day} size={34} />
         <div>

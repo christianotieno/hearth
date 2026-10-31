@@ -2,9 +2,6 @@
 // helpers static/hearth.js uses. Übersicht skips files under lib/, so this is never a widget itself.
 import { css } from "uebersicht";
 
-// Weather location. Open-Meteo needs no key; change these to move the forecast.
-export const PLACE = { name: "Lisbon", lat: 38.72, lon: -9.14 };
-
 export const C = {
   ink: "#edebe4", dim: "#a3a199", faint: "#8a877f", hairline: "255 250 235",
   copper: "#e2773d", amber: "#e9a83a", red: "#f0503f", blue: "#5fa8d3",
@@ -17,16 +14,26 @@ export const F = { wide, num, body: `"Barlow", "Helvetica Neue", system-ui, sans
 /* ---------- Data ----------
    Every widget's command starts with SH. `c NAME URL MAXAGE` prints a cached JSON document on one line
    (or null), refetching it when older than MAXAGE seconds, so the panels share one copy of each feed.
-   `age NAME` prints how many seconds ago it was last fetched. */
+   `age NAME` prints how many seconds ago it was last fetched. `wx` prints the forecast for Hearth's home,
+   rounded to about 1 km: enough for weather, without sending Open-Meteo the exact address. */
 export const SH = `U=$(cat "$HOME/.config/hearth/url" 2>/dev/null || echo http://localhost:8787)
 D="$HOME/.cache/hearth"; mkdir -p "$D"
-c() { f="$D/$1"; if [ ! -s "$f" ] || [ $(( $(date +%s) - $(stat -f %m "$f") )) -ge "$3" ]; then curl -fsm 8 "$2" -o "$f.tmp" && mv "$f.tmp" "$f"; fi; if [ -s "$f" ]; then tr -d '\\n' < "$f"; else printf null; fi; echo; }
+c() { f="$D/$1"; if [ ! -s "$f" ] || [ $(( $(date +%s) - $(stat -f %m "$f") )) -ge "$3" ]; then t="$f.$$"; if curl -fsm 8 "$2" -o "$t"; then mv "$t" "$f"; else rm -f "$t"; fi; fi; if [ -s "$f" ]; then tr -d '\\n' < "$f"; else printf null; fi; echo; }
 age() { if [ -s "$D/$1" ]; then echo $(( $(date +%s) - $(stat -f %m "$D/$1") )); else echo -1; fi; }
+wx() {
+  a=$(age wx.json); u=""
+  if [ "$a" -lt 0 ] || [ "$a" -ge 900 ]; then
+    h=$(c home.json "$U/api/home" 3600)
+    la=$(printf %s "$h" | sed -nE 's/.*"lat": *(-?[0-9.]+).*/\\1/p'); lo=$(printf %s "$h" | sed -nE 's/.*"lon": *(-?[0-9.]+).*/\\1/p')
+    u="https://api.open-meteo.com/v1/forecast?latitude=$(printf %.2f "\${la:-41.15}")&longitude=$(printf %.2f "\${lo:--8.61}")&timezone=auto&forecast_days=6&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
+  fi
+  c wx.json "$u" 900
+}
 `;
 export const FEEDS = {
   state: `c state.json "$U/api/state" 10`,
   cal: `c cal.json "$U/api/calendar" 120`,
-  wx: `c wx.json "https://api.open-meteo.com/v1/forecast?latitude=${PLACE.lat}&longitude=${PLACE.lon}&timezone=auto&forecast_days=6&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset" 900`,
+  wx: `wx`,
 };
 export const lines = output => String(output || "").split("\n").map(l => { try { return JSON.parse(l); } catch { return null; } });
 // Keeps the last good data when a refresh fails, so a blip doesn't blank the panel.

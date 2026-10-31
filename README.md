@@ -116,7 +116,7 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 Add `--panels http://<mac-mini-address>:8787` to also install Übersicht and a desktop HUD that reads your Hearth server. Leave it off on a Mac that has its own panels, such as the mini. The HUD has these panels:
 
 - **Home:** this week, standing orders and the supply run, from Hearth.
-- **Weather:** from Open-Meteo, no key needed. Set the place in `desktop/hearth.widget/lib/hud.jsx`.
+- **Weather:** from Open-Meteo, no key needed. It follows Hearth's home location, rounded to about 1 km.
 - **Clock:** a centre clock under the sun's arc.
 - **Timeline:** the next 48 hours, with nights shaded.
 - **System, Network and Power:** this Mac's own stats, including Tailscale.

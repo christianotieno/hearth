@@ -11,14 +11,14 @@ export const className = css`top: 48px; left: 24px; width: 300px;`;
 const s = {
   clock: css`display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 4px;`,
   time: css`font-family: ${F.num}; font-weight: 600; font-size: 40px; line-height: .95; font-variant-numeric: tabular-nums;`,
-  date: css`text-align: right; font-family: ${F.wide}; font-size: 7.5px; letter-spacing: .14em; line-height: 1.7; text-transform: uppercase; color: ${C.dim};`,
-  day: css`font-family: ${F.wide}; font-size: 7px; letter-spacing: .16em; color: ${C.faint}; margin: 7px 0 3px;`,
+  date: css`text-align: right; font-family: ${F.wide}; font-size: 8.5px; letter-spacing: .14em; line-height: 1.7; text-transform: uppercase; color: ${C.dim};`,
+  day: css`font-family: ${F.wide}; font-size: 8px; letter-spacing: .16em; color: ${C.faint}; margin: 7px 0 3px;`,
   ev: css`display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 2px 0;`,
-  cal: css`font-family: ${F.wide}; font-size: 6.5px; letter-spacing: .14em; text-transform: uppercase; color: ${C.faint};`,
+  cal: css`font-family: ${F.wide}; font-size: 8px; letter-spacing: .14em; text-transform: uppercase; color: ${C.faint};`,
   order: css`display: grid; gap: 4px; padding: 5px 0;`,
   orderRow: css`display: flex; justify-content: space-between; gap: 10px;`,
   chips: css`display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;`,
-  chip: css`border: 1px solid rgb(255 250 235 / .18); padding: 2px 7px; font-size: 11px;`,
+  chip: css`border: 1px solid rgb(${C.hairline} / .18); padding: 2px 7px; font-size: 11px;`,
 };
 
 const dayHead = (d, now) => { const n = dayDiff(now, d); return n === 0 ? "TODAY" : n === 1 ? "TOMORROW" : `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };

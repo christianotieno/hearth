@@ -18,7 +18,7 @@ HOTKEY_PLIST="$HOME/Library/LaunchAgents/$HOTKEY_LABEL.plist"
 SOURCE_LINE="[[ -f '$ROOT/desktop/hearth.zsh' ]] && source '$ROOT/desktop/hearth.zsh'  $MARK"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  [[ -f ~/.zshrc ]] && sed -i '' "/$MARK\$/d" ~/.zshrc
+  [[ -f ~/.zshrc ]] && sed -i '' "/$MARK\$/d" ~/.zshrc(:A)
   rm -f "$DYN/hearth.json"
   "$ROOT/desktop/install-ghostty.sh" --uninstall
   launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
@@ -94,7 +94,15 @@ echo "→ Ghostty"
 
 echo "→ Shell colours"
 touch ~/.zshrc
-grep -q "$MARK\$" ~/.zshrc || print -r -- "$SOURCE_LINE" >> ~/.zshrc
+if grep -q "$MARK\$" ~/.zshrc; then
+  # Update it where it is: it may point at another folder, and plugins may need to stay after it.
+  # :A follows a symlinked .zshrc so sed keeps the link.
+  sed -i '' "/$MARK\$/c\\
+$SOURCE_LINE
+" ~/.zshrc(:A)
+else
+  print -r -- "$SOURCE_LINE" >> ~/.zshrc
+fi
 
 if [[ -n "$PANELS" ]]; then
   echo "→ Desktop panels"

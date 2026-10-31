@@ -33,5 +33,5 @@ export BAT_THEME=ansi
 
 # fzf: Hearth hex values (warm black, smoked selection, copper marks).
 export FZF_DEFAULT_OPTS="--color=fg:#edebe4,bg:#0e0e0c,hl:#e2773d,fg+:#edebe4,bg+:#262521,hl+:#e2773d \
---color=info:#a3a199,prompt:#e2773d,pointer:#e2773d,marker:#e9a83a,spinner:#e2773d,header:#6c6a63 \
---color=border:#2e2d29,gutter:#0e0e0c,separator:#2e2d29,scrollbar:#6c6a63"
+--color=info:#a3a199,prompt:#e2773d,pointer:#e2773d,marker:#e9a83a,spinner:#e2773d,header:#8a877f \
+--color=border:#2e2d29,gutter:#0e0e0c,separator:#2e2d29,scrollbar:#8a877f"

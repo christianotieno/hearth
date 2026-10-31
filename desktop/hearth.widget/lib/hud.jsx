@@ -6,9 +6,10 @@ import { css } from "uebersicht";
 export const PLACE = { name: "Lisbon", lat: 38.72, lon: -9.14 };
 
 export const C = {
-  ink: "#edebe4", dim: "#a3a199", faint: "#6c6a63", line: "rgb(255 250 235 / .085)",
+  ink: "#edebe4", dim: "#a3a199", faint: "#8a877f", hairline: "255 250 235",
   copper: "#e2773d", amber: "#e9a83a", red: "#f0503f", blue: "#5fa8d3",
 };
+C.line = `rgb(${C.hairline} / .085)`;
 const wide = `"Michroma", "Eurostile", "Arial Black", sans-serif`;
 const num = `"Barlow Semi Condensed", "Barlow", "Arial Narrow", sans-serif`;
 export const F = { wide, num, body: `"Barlow", "Helvetica Neue", system-ui, sans-serif` };
@@ -61,7 +62,7 @@ export function rhythmStatus(r) {
   return { state, label, left, used: Math.min(1, Math.max(0, 1 - left / r.every)) };
 }
 export const RANK = { over: 0, new: 1, soon: 2, ok: 3 };
-export const TONE = { over: C.red, new: C.red, soon: C.amber, ok: C.copper };
+export const TONE = { over: C.red, new: C.red, soon: C.amber, ok: C.ink };
 export const events = cal => (cal?.events || []).map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end) }));
 export const bytes = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)} MB` : `${Math.round(n / 1e3)} KB`;
 
@@ -75,10 +76,10 @@ export const panel = css`
 `;
 export const S = {
   head: css`display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px;`,
-  title: css`font-family: ${wide}; font-size: 7.5px; letter-spacing: .16em; text-transform: uppercase; color: ${C.ink};
-    border-left: 2px solid ${C.copper}; padding-left: 7px;`,
-  meta: css`font-family: ${wide}; font-size: 7px; letter-spacing: .14em; text-transform: uppercase; color: ${C.faint}; white-space: nowrap;`,
-  label: css`font-family: ${wide}; font-size: 7px; letter-spacing: .16em; text-transform: uppercase; color: ${C.faint};`,
+  title: css`font-family: ${wide}; font-size: 8px; letter-spacing: .16em; text-transform: uppercase; color: ${C.ink};
+    border-left: 2px solid ${C.copper}; padding-left: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;`,
+  meta: css`font-family: ${wide}; font-size: 8px; letter-spacing: .14em; text-transform: uppercase; color: ${C.faint}; white-space: nowrap;`,
+  label: css`font-family: ${wide}; font-size: 8px; letter-spacing: .16em; text-transform: uppercase; color: ${C.faint};`,
   num: css`font-family: ${num}; font-variant-numeric: tabular-nums;`,
   rule: css`height: 1px; background: ${C.line}; margin: 10px 0;`,
   ell: css`white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;`,

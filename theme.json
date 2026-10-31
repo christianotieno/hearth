@@ -1,0 +1,26 @@
+{
+  "_": "Hearth's colours. Edit here, then run scripts/make_theme.py; tests fail if a file has drifted.",
+  "colours": {
+    "bg": "#0e0e0c",
+    "side": "#121210",
+    "shade": "#1c1c19",
+    "raised": "#262521",
+    "rule": "#2e2d29",
+    "hairline": "#fffaeb",
+    "ink": "#edebe4",
+    "dim": "#a3a199",
+    "faint": "#8a877f",
+    "copper": "#e2773d",
+    "amber": "#e9a83a",
+    "red": "#f0503f",
+    "blue": "#5fa8d3",
+    "violet": "#9b8cf2",
+    "green": "#6fbf73",
+    "pink": "#e86a9a"
+  },
+  "members": ["copper", "blue", "violet", "green", "amber", "pink"],
+  "ansi": [
+    "shade", "red", "green", "amber", "blue", "violet", "copper", "dim",
+    "faint", "#ff7363", "#8fd493", "#f2c066", "#84bfe0", "#b6aaf6", "#f0935f", "ink"
+  ]
+}

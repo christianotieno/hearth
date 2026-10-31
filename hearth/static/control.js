@@ -110,8 +110,8 @@ function renderGitHub() {
     ${g.pulls.open ? `<ul class="rows">${prRows}</ul>` : `<p class="note">No open pull requests.</p>`}
     <div class="sub-head"><span class="label">Top repositories</span><span class="hint">${g.repos} public</span></div>
     <ul class="rows repos">${g.top.map(r => `<li><a href="${esc(r.url)}" target="_blank" rel="noopener"><span class="row-title">${r.color ? `<i class="dot" style="background:${esc(r.color)}"></i>` : ""}${esc(r.name)}</span><span class="row-sub">${esc(r.language || "")}${r.views != null ? ` · ${plural(r.views, "view")} in 14 days` : ""}</span></a><span class="row-num">★ ${r.stars}</span></li>`).join("")}</ul>
-    <div class="langs" aria-label="Languages by repository">${g.languages.map(l => `<i style="flex:${l.repos};background:${esc(l.color || "#6c6a63")}" title="${esc(l.name)}: ${plural(l.repos, "repo")}"></i>`).join("")}</div>
-    <div class="lang-key">${g.languages.map(l => `<span><i style="background:${esc(l.color || "#6c6a63")}"></i>${esc(l.name)} ${Math.round(l.repos / langTotal * 100)}%</span>`).join("")}</div>`;
+    <div class="langs" aria-label="Languages by repository">${g.languages.map(l => `<i style="flex:${l.repos};background:${esc(l.color || "var(--faint)")}" title="${esc(l.name)}: ${plural(l.repos, "repo")}"></i>`).join("")}</div>
+    <div class="lang-key">${g.languages.map(l => `<span><i style="background:${esc(l.color || "var(--faint)")}"></i>${esc(l.name)} ${Math.round(l.repos / langTotal * 100)}%</span>`).join("")}</div>`;
 }
 
 /* ---------- Health (Apple Health via Health Auto Export) ---------- */
@@ -295,7 +295,7 @@ function trafficChart(series) {
   const lat = series.filter(s => s.ms != null), lt = Math.max(...lat.map(s => s.ms), 20);
   const ly = v => (40 - v / lt * 36).toFixed(1);
   return `<svg class="traffic" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Download and upload over the last day">
-      <path d="${area("down")}" fill="rgb(226 119 61 / .18)"/><path d="${line("down")}" fill="none" stroke="var(--copper)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      <path d="${area("down")}" fill="rgb(var(--copper-rgb) / .18)"/><path d="${line("down")}" fill="none" stroke="var(--copper)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
       <path d="${line("up")}" fill="none" stroke="var(--ink)" stroke-width="1" stroke-dasharray="3 2" vector-effect="non-scaling-stroke" opacity=".7"/></svg>
     <div class="chart-key"><span><i class="k-down"></i>Download</span><span><i class="k-up"></i>Upload</span><span class="hint">Peak ${mbit(top)} Mbit/s · since ${hm(new Date(t0 * 1000))}</span></div>
     ${lat.length > 1 ? `<svg class="latency" viewBox="0 0 ${w} 40" preserveAspectRatio="none" role="img" aria-label="Internet latency"><path d="${lat.map((s, i) => `${i ? "L" : "M"}${x(s.t)},${ly(s.ms)}`).join(" ")}" fill="none" stroke="var(--amber)" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>

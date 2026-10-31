@@ -142,9 +142,9 @@
     "Color Space": "sRGB"
    },
    "Ansi 8 Color": {
-    "Red Component": 0.423529,
-    "Green Component": 0.415686,
-    "Blue Component": 0.388235,
+    "Red Component": 0.541176,
+    "Green Component": 0.529412,
+    "Blue Component": 0.498039,
     "Alpha Component": 1,
     "Color Space": "sRGB"
    },

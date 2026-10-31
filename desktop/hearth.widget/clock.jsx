@@ -19,7 +19,7 @@ const s = {
     font-variant-numeric: tabular-nums; letter-spacing: -.01em; text-shadow: 0 2px 24px rgb(0 0 0 / .45);`,
   colon: css`display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: ${C.copper}; margin: 0 14px; vertical-align: 26px; opacity: .85;`,
   sec: css`font-size: 22px; color: ${C.faint}; font-weight: 500; margin-left: 8px; vertical-align: 2px; display: inline-block; width: 24px; text-align: left;`,
-  sunLabel: css`position: absolute; bottom: 0; font-family: ${F.wide}; font-size: 7px; letter-spacing: .12em; color: ${C.faint};`,
+  sunLabel: css`position: absolute; bottom: 0; font-family: ${F.wide}; font-size: 8px; letter-spacing: .12em; color: ${C.faint};`,
   line: css`margin-top: 14px; display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 26px;
     font-family: ${F.wide}; font-size: 8.5px; letter-spacing: .16em; text-transform: uppercase; color: ${C.dim};`,
 };
@@ -48,7 +48,7 @@ export const render = ({ cal, wx }) => {
               <stop offset="1" stopColor={C.copper} stopOpacity=".15" />
             </linearGradient>
           </defs>
-          <line x1={CX - RX - 20} y1={BASE} x2={CX + RX + 20} y2={BASE} stroke="rgb(255 250 235 / .12)" />
+          <line x1={CX - RX - 20} y1={BASE} x2={CX + RX + 20} y2={BASE} stroke={`rgb(${C.hairline} / .12)`} />
           <path d={`M ${CX - RX} ${BASE} A ${RX} ${RY} 0 0 1 ${CX + RX} ${BASE}`} fill="none" stroke="url(#arc)" strokeWidth="1.2" />
           {dot && <g>
             <circle cx={dot.x} cy={dot.y} r="9" fill={C.copper} opacity=".18" />

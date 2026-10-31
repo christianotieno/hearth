@@ -124,6 +124,8 @@ Add `--panels http://<mac-mini-address>:8787` to also install Übersicht and a d
 
 Press **Control-Option-Command-H** to hide or show every panel, or run `hud`, `hud on` or `hud off` in a terminal. The wallpaper stays, hidden panels stop polling, and the choice survives a restart. Sparklines record nothing while hidden. macOS may ask once whether `hud-hotkey` can control Übersicht.
 
+Colours live in `theme.json`. To change one, edit it and run `scripts/make_theme.py`, which writes the value into every file that uses it. `uv run pytest` fails if a file has drifted from `theme.json`.
+
 If the mini's `.local` name doesn't resolve, use its IP address. To change the address later, edit `~/.config/hearth/url`. Hearth and weather data are cached in `~/.cache/hearth`, so the panels share one copy. After editing a widget, restart Übersicht to see the change.
 
 Run `./desktop/check-setup.sh` to see what a Mac has and what's missing. It changes nothing. Remove the theme with `./scripts/install-desktop.sh --uninstall`.
@@ -150,5 +152,6 @@ For an iPhone wallpaper, build `desktop/wallpaper.swift` and pass your phone's s
 | `scripts/fetch-map.sh` | Downloads the map files to `data/map/` |
 | `scripts/install-macos.sh` | Background service install |
 | `deploy/com.hearth.server.plist` | Service definition template |
+| `theme.json` | Every Hearth colour; `scripts/make_theme.py` writes them into the files below |
 | `desktop/` | Wallpaper renderer, iTerm2 profile, shell colours and Übersicht widget |
 | `scripts/install-desktop.sh` | Desktop theme install |

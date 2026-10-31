@@ -1,7 +1,7 @@
 // TIMELINE / NEXT 48 HOURS: from four hours ago to two days out. Night is shaded from the forecast's
 // sunset and sunrise, ops sit on the first track and standing orders fall due on the second.
 import { css } from "uebersicht";
-import { SH, FEEDS, lines, keep, C, F, S, panel, Head, events, sun, hm, pad, WD, MON, parseDay, DAY } from "./lib/hud.jsx";
+import { SH, FEEDS, lines, keep, C, F, S, panel, Head, events, sun, hm, pad, WD, MON, parseDay, DAY, rhythmStatus, TONE } from "./lib/hud.jsx";
 
 export const refreshFrequency = 30000;
 export const command = `${SH}${FEEDS.state}\n${FEEDS.cal}\n${FEEDS.wx}`;
@@ -16,10 +16,10 @@ const s = {
   chart: css`position: relative; height: 140px; margin-top: 2px;`,
   tick: css`position: absolute; top: 0; font-family: ${F.num}; font-size: 10px; color: ${C.faint}; transform: translateX(-50%); font-variant-numeric: tabular-nums;`,
   grid: css`position: absolute; top: 16px; bottom: 16px; width: 1px; background: ${C.line};`,
-  dayLine: css`position: absolute; top: 14px; bottom: 16px; width: 1px; background: rgb(255 250 235 / .2);`,
-  dayLabel: css`position: absolute; top: 18px; font-family: ${F.wide}; font-size: 7.5px; letter-spacing: .14em; color: ${C.ink}; padding-left: 6px; white-space: nowrap;`,
+  dayLine: css`position: absolute; top: 14px; bottom: 16px; width: 1px; background: rgb(${C.hairline} / .2);`,
+  dayLabel: css`position: absolute; top: 18px; font-family: ${F.wide}; font-size: 8.5px; letter-spacing: .14em; color: ${C.ink}; padding-left: 6px; white-space: nowrap;`,
   night: css`position: absolute; top: 16px; bottom: 16px; background: rgb(0 0 0 / .32);`,
-  ev: css`position: absolute; top: 36px; height: 22px; box-sizing: border-box; background: rgb(226 119 61 / .14); border-left: 2px solid ${C.copper};
+  ev: css`position: absolute; top: 36px; height: 22px; box-sizing: border-box; background: ${C.copper}24; border-left: 2px solid ${C.copper};
     padding: 3px 6px; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 6px;`,
   order: css`position: absolute; top: 68px; transform: translateX(-4px); display: flex; align-items: center; gap: 5px; font-size: 10px; color: ${C.dim}; white-space: nowrap;`,
   diamond: css`width: 7px; height: 7px; transform: rotate(45deg); flex: none;`,
@@ -50,10 +50,10 @@ export const render = ({ state, cal, wx, ok }) => {
     }
   }
   const evs = events(cal).filter(e => !e.allDay && e.end.getTime() > t0 && e.start.getTime() < t1);
-  // Orders fall due at 09:00 on their due day; overdue ones are pinned to now.
+  // Orders fall due at 09:00 on their due day; ones past that are pinned to now.
   const orders = (state?.rhythms || []).map(r => {
     const due = r.last ? parseDay(r.last).getTime() + r.every * DAY + 9 * 36e5 : now.getTime();
-    return { ...r, due: Math.max(due, now.getTime()), over: due < now.getTime() };
+    return { ...r, due: Math.max(due, now.getTime()), st: rhythmStatus(r) };
   }).filter(r => inside(r.due)).sort((a, b) => a.due - b.due);
   // Stack labels that would overlap: each takes the first lane whose last label ends ~13% earlier.
   const ends = [];
@@ -76,7 +76,7 @@ export const render = ({ state, cal, wx, ok }) => {
         {nights.map(([a, b]) => <div className={s.night} key={a} style={{ left: x(a), width: `${((b - a) / SPAN) * 100}%` }} />)}
         {ticks.map(t => <span key={+t}>
           <span className={s.grid} style={{ left: x(+t) }} />
-          {t.getHours() !== 0 && <span className={s.tick} style={{ left: x(+t) }}>{pad(t.getHours())}:00</span>}
+          {t.getHours() !== 0 && Math.abs(t - now) > 1.25 * 36e5 && <span className={s.tick} style={{ left: x(+t) }}>{pad(t.getHours())}:00</span>}
         </span>)}
         {midnights.map(m => <span key={+m}>
           <span className={s.dayLine} style={{ left: x(+m) }} />
@@ -90,7 +90,7 @@ export const render = ({ state, cal, wx, ok }) => {
         })}
         {orders.map(r => (
           <div className={s.order} key={r.id} style={{ left: x(r.due), top: 66 + r.lane * 14 }}>
-            <span className={s.diamond} style={{ background: r.over ? C.red : C.dim }} />{r.name}
+            <span className={s.diamond} style={{ background: r.st.state === "ok" ? C.dim : TONE[r.st.state] }} />{r.name}
           </div>
         ))}
         {marks.map(([k, t]) => <span className={s.sunMark} key={+t} style={{ left: x(+t) }}>{k} {hm(t)}</span>)}

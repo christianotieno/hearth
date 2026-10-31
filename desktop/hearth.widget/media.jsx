@@ -25,7 +25,7 @@ const s = {
 
 export const render = ({ track }) => (
   <div className={panel}>
-    <Head title="Media / Now playing" meta={track ? `${track.app} · ${track.state}` : "Idle"} />
+    <Head title="Now playing" meta={track ? `${track.app} · ${track.state}` : "Idle"} />
     {track ? (
       <div>
         <div className={`${s.name} ${S.ell}`}>{track.name}</div>

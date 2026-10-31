@@ -37,7 +37,7 @@ const s = {
 export const render = ({ pct, source, status, left, cycles, temp, health, condition, adapter, watts, trace, ok }) => {
   if (Number.isNaN(pct) || pct == null) return <div className={panel}><Head title="Power" meta={ok === false ? "No battery" : "Reading"} /></div>;
   const charging = status === "charging", onAC = source === "AC Power";
-  const tone = pct <= 10 ? C.red : pct <= 20 ? C.amber : C.copper;
+  const tone = pct <= 10 ? C.red : pct <= 20 ? C.amber : C.ink;
   const time = left && left !== "0:00" ? `${left} ${charging ? "to full" : "left"}` : charging ? "Estimating" : onAC ? "On adapter" : "Estimating";
   return (
     <div className={panel}>

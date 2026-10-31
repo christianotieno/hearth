@@ -74,6 +74,8 @@ If the mini's `.local` name doesn't resolve, use its IP address. To change the a
 
 Remove it with `./scripts/install-desktop.sh --uninstall`.
 
+For an iPhone wallpaper, build `desktop/wallpaper.swift` and pass your phone's screen size, such as `./wallpaper hearth-iphone.png 1170 2532` for an iPhone 14. In portrait the brand sits higher, clear of the lock screen buttons and the dock.
+
 ## Moving data
 
 `scripts/import_export.py <file.json>` loads chores and supply items from a JSON export. `data/claude-export.json` holds the data from the first claude.ai version.

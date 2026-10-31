@@ -48,6 +48,7 @@ do {
 
 let u = h / 2234                                   // 1 at the 16" panel's native height
 let margin = 128 * u
+let marginY = H > W ? h * 0.17 : margin            // portrait: clear of the iPhone's lock screen buttons and dock
 
 // Mesh: a hairline grid anchored on the brand's margin, heavier every fourth line with a cross where
 // those meet, faded out toward the edges so it reads as light on a surface rather than a ruled sheet.
@@ -62,8 +63,8 @@ do {
         CGRect(x: x - u, y: 0, width: 2 * u, height: h).fill()
         x += cell; i += 1
     }
-    i = Int(((first(margin) - margin) / cell).rounded())
-    var y = first(margin)
+    i = Int(((first(marginY) - marginY) / cell).rounded())
+    var y = first(marginY)
     while y < h {
         ink.withAlphaComponent(i % 4 == 0 ? 0.075 : 0.04).setFill()
         CGRect(x: 0, y: y - u, width: w, height: 2 * u).fill()
@@ -73,7 +74,7 @@ do {
     let major = cell * 4, arm = 9 * u
     var cx = margin.truncatingRemainder(dividingBy: major)
     while cx < w {
-        var cy = margin.truncatingRemainder(dividingBy: major)
+        var cy = marginY.truncatingRemainder(dividingBy: major)
         while cy < h {
             CGRect(x: cx - arm, y: cy - u, width: arm * 2, height: 2 * u).fill()
             CGRect(x: cx - u, y: cy - arm, width: 2 * u, height: arm * 2).fill()
@@ -107,7 +108,7 @@ let blockGap = 22 * u, capH = logoFont.capHeight
 let blockH = subH + blockGap + capH                // from the sub-label's bottom to the logo's cap line
 
 // H mark (static/icon.svg geometry, 64-unit grid, y down), sized so the H stems span the text block.
-let k = blockH / 28, markX = margin, markTop = margin + blockH + 18 * k
+let k = blockH / 28, markX = margin, markTop = marginY + blockH + 18 * k
 func mark(_ x: CGFloat, _ y: CGFloat, _ mw: CGFloat, _ mh: CGFloat, _ c: NSColor) {
     c.setFill(); CGRect(x: markX + x * k, y: markTop - (y + mh) * k, width: mw * k, height: mh * k).fill()
 }
@@ -118,12 +119,12 @@ for (x, y, mw, mh) in [(18, 18, 6, 28), (40, 18, 6, 28), (24, 29, 16, 6)] as [(C
 
 let textX = markX + 58 * k
 // Logo: baseline sits on the top of the block, so its cap line meets the H's top.
-logo.draw(at: NSPoint(x: textX - 2 * u, y: margin + subH + blockGap + logoFont.descender))
+logo.draw(at: NSPoint(x: textX - 2 * u, y: marginY + subH + blockGap + logoFont.descender))
 // Sub-label: copper 2px rule on the left, as .brand-sub.
-rgb(COPPER).setFill(); CGRect(x: textX, y: margin, width: 4 * u, height: subH).fill()
+rgb(COPPER).setFill(); CGRect(x: textX, y: marginY, width: 4 * u, height: subH).fill()
 let subX = textX + 22 * u
-sub2.draw(at: NSPoint(x: subX, y: margin))
-sub1.draw(at: NSPoint(x: subX, y: margin + lineH + subGap))
+sub2.draw(at: NSPoint(x: subX, y: marginY))
+sub1.draw(at: NSPoint(x: subX, y: marginY + lineH + subGap))
 NSGraphicsContext.current = nil
 
 // Dither to 8 bits with a little film grain: no banding, and the black reads as a surface rather than a void.

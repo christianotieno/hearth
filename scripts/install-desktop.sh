@@ -105,8 +105,9 @@ if [[ -n "$PANELS" ]]; then
   ln -sfn "$ROOT/desktop/hearth.widget" "$WIDGETS/hearth.widget"
   osascript -e 'tell application "System Events" to if not (exists login item "Übersicht") then make login item at end with properties {path:"/Applications/Übersicht.app", hidden:true}' >/dev/null
   # Übersicht doesn't watch inside a symlinked folder, so restart it to pick up new or changed widgets.
-  osascript -e 'tell application "Übersicht" to quit' 2>/dev/null || true
-  sleep 1
+  # It ignores a scripted quit, so stop the process itself.
+  pkill -f 'Contents/MacOS/.*bersicht$' || true
+  sleep 2
   open -a "Übersicht"
 
   echo "→ HUD hotkey (Control-Option-Command-H)"

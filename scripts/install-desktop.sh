@@ -11,11 +11,15 @@ DYN="$HOME/Library/Application Support/iTerm2/DynamicProfiles"
 WIDGETS="$HOME/Library/Application Support/Übersicht/widgets"
 GUID="6E6F5C2A-1E2B-4F3B-9C8A-48454152544D"
 MARK="# hearth-desktop"
+HOTKEY_LABEL="com.hearth.hud-hotkey"
+HOTKEY_PLIST="$HOME/Library/LaunchAgents/$HOTKEY_LABEL.plist"
 SOURCE_LINE="[[ -f '$ROOT/desktop/hearth.zsh' ]] && source '$ROOT/desktop/hearth.zsh'  $MARK"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
   [[ -f ~/.zshrc ]] && sed -i '' "/$MARK\$/d" ~/.zshrc
   rm -f "$DYN/hearth.json"
+  launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
+  rm -f "$HOTKEY_PLIST" "$CONF/hud-hotkey"
   rm -f "$WIDGETS/hearth.widget"
   if [[ -f "$CONF/iterm-default-guid" ]]; then
     defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string "$(cat "$CONF/iterm-default-guid")"
@@ -83,6 +87,29 @@ osascript -e 'tell application "System Events" to if not (exists login item "Üb
 osascript -e 'tell application "Übersicht" to quit' 2>/dev/null || true
 sleep 1
 open -a "Übersicht"
+
+echo "→ HUD hotkey (Control-Option-Command-H)"
+swiftc -O -o "$CONF/hud-hotkey" "$ROOT/desktop/hud-hotkey.swift"
+mkdir -p "$(dirname "$HOTKEY_PLIST")"
+cat > "$HOTKEY_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$HOTKEY_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$CONF/hud-hotkey</string>
+    <string>$ROOT/desktop/hud.sh</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$HOTKEY_PLIST"
 
 echo
 echo "Done. Quit and reopen iTerm2 so new windows open with the Hearth profile."

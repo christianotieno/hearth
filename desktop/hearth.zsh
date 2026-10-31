@@ -25,6 +25,9 @@ if (( $+functions[my_git_formatter] )); then
   }
 fi
 
+# hud, hud on, hud off: show or hide the desktop panels.
+alias hud="/bin/zsh ${(q)${${(%):-%x}:A:h}}/hud.sh"
+
 # bat: use the terminal's own ANSI colours (eza already does).
 export BAT_THEME=ansi
 

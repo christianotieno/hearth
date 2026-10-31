@@ -68,6 +68,8 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
   - **System, Network and Power:** this Mac's own stats, including Tailscale.
   - **Now playing:** Music or Spotify. macOS asks once whether Übersicht may control them.
 
+Press **Control-Option-Command-H** to hide or show every panel, or run `hud`, `hud on` or `hud off` in a terminal. The wallpaper stays, hidden panels stop polling, and the choice survives a restart. Sparklines record nothing while hidden. macOS may ask once whether `hud-hotkey` can control Übersicht.
+
 If the mini's `.local` name doesn't resolve, use its IP address. To change the address later, edit `~/.config/hearth/url`. Hearth and weather data are cached in `~/.cache/hearth`, so the panels share one copy. After editing a widget, restart Übersicht to see the change.
 
 Remove it with `./scripts/install-desktop.sh --uninstall`.

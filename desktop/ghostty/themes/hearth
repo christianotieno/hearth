@@ -1,0 +1,24 @@
+# Hearth: dark copper theme, ported from the iTerm2 Hearth dynamic profile
+background = #0e0e0c
+foreground = #edebe4
+cursor-color = #e2773d
+cursor-text = #0e0e0c
+selection-background = #e2773d
+selection-foreground = #0e0e0c
+
+palette = 0=#1c1c19
+palette = 1=#f0503f
+palette = 2=#6fbf73
+palette = 3=#e9a83a
+palette = 4=#5fa8d3
+palette = 5=#9b8cf2
+palette = 6=#e2773d
+palette = 7=#a3a199
+palette = 8=#6c6a63
+palette = 9=#ff7363
+palette = 10=#8fd493
+palette = 11=#f2c066
+palette = 12=#84bfe0
+palette = 13=#b6aaf6
+palette = 14=#f0935f
+palette = 15=#edebe4

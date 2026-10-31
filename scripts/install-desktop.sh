@@ -18,6 +18,7 @@ SOURCE_LINE="[[ -f '$ROOT/desktop/hearth.zsh' ]] && source '$ROOT/desktop/hearth
 if [[ "${1:-}" == "--uninstall" ]]; then
   [[ -f ~/.zshrc ]] && sed -i '' "/$MARK\$/d" ~/.zshrc
   rm -f "$DYN/hearth.json"
+  "$ROOT/desktop/install-ghostty.sh" --uninstall
   launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
   rm -f "$HOTKEY_PLIST" "$CONF/hud-hotkey"
   rm -rf "$HOME/Library/Screen Savers/Hearth.saver"
@@ -78,6 +79,9 @@ if pgrep -xq iTerm2; then
     [[ -w "$tty" ]] && printf '\e]1337;SetProfile=Hearth\a' > "$tty"
   done
 fi
+
+echo "→ Ghostty"
+"$ROOT/desktop/install-ghostty.sh"
 
 echo "→ Shell colours"
 touch ~/.zshrc

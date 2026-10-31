@@ -59,6 +59,7 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 
 - **macOS:** dark mode, an orange accent with a copper highlight, a wallpaper drawn to the screen's resolution, and a screen saver made from it that drifts slowly under an ember glow.
 - **iTerm2:** a "Hearth" profile, set as the default. It inherits your Default profile's font and changes only the colours.
+- **Ghostty:** installs Ghostty and its fonts, then links the Hearth theme and config from `desktop/ghostty` into `~/.config/ghostty`. A config that's already there is kept as `config.hearth-backup`.
 - **Shell:** sources `desktop/hearth.zsh` from `~/.zshrc`, which recolours p10k, bat and fzf to the terminal palette.
 - **Übersicht:** installs Übersicht, the Michroma and Barlow fonts, and a desktop HUD made of these panels:
   - **Home:** this week, standing orders and the supply run, from Hearth.

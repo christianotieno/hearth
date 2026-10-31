@@ -1,0 +1,36 @@
+# Ported from iTerm2 (Hearth profile)
+theme = hearth
+
+# Terminal text needs a fixed-width font, and Barlow and Michroma aren't, so the
+# grid uses Share Tech Mono. Meslo stays as a fallback for symbols it lacks.
+font-family = Share Tech Mono
+font-family = MesloLGS NF
+font-size = 18
+
+# Share Tech Mono has no bold, so bold text fell through to Meslo; keep it in
+# one typeface and let Ghostty thicken it
+font-family-bold = Share Tech Mono
+font-family-bold-italic = Share Tech Mono
+font-style-bold = Regular
+font-style-bold-italic = Regular
+
+# Slightly see-through, like the Mac mini
+background-opacity = 0.96
+
+# Hearth's display font for the window and tab titles
+window-title-font-family = Michroma
+
+# "tabs" draws its own titlebar with the title centred; the proxy icon is the
+# folder icon beside the title
+macos-titlebar-style = tabs
+macos-titlebar-proxy-icon = hidden
+
+cursor-style = bar
+cursor-style-blink = false
+window-inherit-working-directory = true
+
+# iTerm copied on select by default
+copy-on-select = clipboard
+
+# Keep the cursor style above, and make SSH work on hosts without Ghostty's terminfo
+shell-integration-features = no-cursor,ssh-env,ssh-terminfo

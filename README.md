@@ -42,6 +42,57 @@ HEARTH_CALENDARS=Christian=https://calendar.google.com/calendar/ical/.../basic.i
 
 Treat these addresses like passwords: anyone who has one can read that calendar. `.env` is git-ignored.
 
+## Map
+
+The **Ops / Map** panel shows where this week's events happen, with a numbered pin per place and a pin for home. Click a pin, a row under the map, or an event's location in the schedule to fly to it.
+
+The map is drawn from files on the Mac mini, not a map service. Download them once, and again every few months to pick up changes:
+
+```sh
+brew install pmtiles
+./scripts/fetch-map.sh      # street detail around HEARTH_HOME, plus the country at low detail (about 55 MB)
+```
+
+The files go to `data/map/`, which is git-ignored. Event locations are turned into coordinates with OpenStreetMap's Nominatim. Only the location text is sent, never titles or times. Each address is looked up once and remembered in the database, and lookups are spaced one second apart as Nominatim asks.
+
+### Leave by and directions
+
+Each upcoming event with a place shows **Leave HH:MM · N min drive** (or walk). Click it, a pin's **Directions**, or a row under the map to see the route on the map and turn-by-turn steps, with links to open the same trip in Apple Maps or Google Maps on a phone. Hearth walks trips under 2 km and drives longer ones; pick **Drive**, **Walk** or **Auto** in the directions to change that for the event. Leave-by times include 10 minutes to park, or 5 when walking.
+
+Routes come from Valhalla, an OpenStreetMap route planner running in the media server's Docker stack (`~/server`, service `valhalla`, `127.0.0.1:8002`). Point Hearth elsewhere with `HEARTH_VALHALLA`. Its first start downloads Portugal's roads and builds route data, which took about two minutes on the Mac mini; until then events show no leave-by times.
+
+### Venues
+
+An event with no location in Google Calendar shows **+ Add venue**. Search for the place, pick it, and Hearth remembers it for that event and every repeat of it. **Change venue** in the directions corrects a location that Google Calendar has wrong. Venues live in Hearth's database; Google Calendar isn't changed. Searching sends only the typed text to OpenStreetMap, and only when you press Search.
+
+### Event weather
+
+Each upcoming event shows the forecast under its time: conditions, temperature, and the chance of rain when it's 20% or more. The rain chance is the wettest hour of the event's first six hours; at 50% or more the event gets an **Umbrella** tag. The forecast is for the event's place when Hearth knows it, otherwise for home. It comes from Open-Meteo (free, no key), with coordinates rounded to about 1 km.
+
+### Checklists
+
+Every event has **+ Checklist** for things to bring or do: the referral letter, the laptop charger. A repeating event keeps one list for every repeat, and ticks start fresh each time. Ticks show who did them, and the "Next up" card counts what's left.
+
+## Personal control room
+
+`http://localhost:8787/control`, opened on the Mac mini itself, shows GitHub, messages and social accounts. Hearth refuses the page and its data from every other device, phones and Tailscale included, with a plain 404. On the Mac mini, the sidebar of the main page links to it.
+
+| Card | Source | Setup |
+|---|---|---|
+| GitHub | GitHub API: contribution calendar, streak, open PRs, reviews waiting, top repos and their views | Uses the `gh` login on this Mac, or `HEARTH_GITHUB_TOKEN` |
+| Advent of Code | Stars by day for the latest event, a private leaderboard, stars in every year, countdown to December. Fetched at most every 15 minutes | `HEARTH_AOC_SESSION` (the site's `session` cookie) and `HEARTH_AOC_LEADERBOARD` |
+| Strava | This week, 12 weeks of distance, year and all-time totals, recent activities with route shapes. Garmin activities that sync to Strava show up too | Your own Strava app: `HEARTH_STRAVA_CLIENT_ID`, `HEARTH_STRAVA_CLIENT_SECRET`, callback domain `localhost`; then **Connect Strava** on the page |
+| Health | Apple Health (Garmin syncs into it): sleep and stages, resting heart rate, heart rate variability, steps, energy, VO₂ max, weight and more, against your 30-day usual | Health Auto Export on the iPhone posts to `/api/health/ingest` with header `X-Hearth-Key: $HEARTH_HEALTH_KEY`. This one address accepts other devices, because the phone sends it; the key is required |
+| Network | The router over UPnP (traffic, uptime, connection), latency to the router and to 1.1.1.1, the public IP, daily use. Sampled every minute in the background | UPnP on in the router (it is on the Archer AX55); no password |
+| Gmail | IMAP, read-only: unread primary mail, latest senders, LinkedIn email counts | `HEARTH_GMAIL_USER` and an app password in `HEARTH_GMAIL_APP_PASSWORD` |
+| iMessage / SMS | This Mac's Messages database, read-only | Full Disk Access for Hearth's Python (the card shows the exact path) |
+| WhatsApp | WhatsApp Desktop's chat list, read-only (no API exists for personal accounts) | Install WhatsApp Desktop; Full Disk Access as above |
+| X | X API v2 | Paid Basic tier: `HEARTH_X_BEARER`, `HEARTH_X_USERNAME` |
+| Instagram | Instagram Graph API | Business or Creator account and a Meta app: `HEARTH_INSTAGRAM_TOKEN`, `HEARTH_INSTAGRAM_ID` |
+| LinkedIn | No API for personal stats | Type followers and connections in on the page; Hearth keeps the history |
+
+Nothing is marked as read. Follower counts are recorded once a day for the trend lines. Each card shows its own setup steps until it's connected.
+
 ## Household
 
 Each device picks who's using it the first time it opens Hearth. You can change this later with **Switch** in the sidebar. Chores can be assigned to one person or left for anyone, and each chore shows who last did it. Changes appear on every open screen within a second.
@@ -88,9 +139,15 @@ For an iPhone wallpaper, build `desktop/wallpaper.swift` and pass your phone's s
 | Path | What |
 |---|---|
 | `hearth/app.py` | API routes and live update stream (`/api/stream`) |
-| `hearth/db.py` | SQLite tables: members, rhythms, items |
+| `hearth/db.py` | SQLite tables: members, rhythms, items, checklists, places, venues, travel modes |
 | `hearth/calendar.py` | iCal fetch, recurrence expansion, 5-minute cache |
+| `hearth/places.py` | Event location lookups and venue search (Nominatim), cached in SQLite |
+| `hearth/routes.py` | Travel times and directions from Valhalla |
+| `hearth/weather.py` | Forecast per event from Open-Meteo |
+| `hearth/control/` | Personal control room sources: GitHub, messages, social |
 | `hearth/static/` | The page (HTML/CSS/JS, no build step) and app icons |
+| `hearth/static/vendor/` | MapLibre GL 4.7.1, PMTiles 3.2.1 and label glyphs, kept local |
+| `scripts/fetch-map.sh` | Downloads the map files to `data/map/` |
 | `scripts/install-macos.sh` | Background service install |
 | `deploy/com.hearth.server.plist` | Service definition template |
 | `desktop/` | Wallpaper renderer, iTerm2 profile, shell colours and Übersicht widget |

@@ -15,6 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Michroma&family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap">
+<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="/static/hearth.css">
 </head>
 <body>
@@ -27,9 +28,12 @@
     <span class="label">Control room</span>
     <a href="#top" class="on"><svg viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="5" height="5"/><rect x="9.5" y="1.5" width="5" height="5"/><rect x="1.5" y="9.5" width="5" height="5"/><rect x="9.5" y="9.5" width="5" height="5"/></svg>Home overview</a>
     <a href="#ops"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="12"/><path d="M1.5 6.5h13M5 1v3M11 1v3"/></svg>Ops schedule<span class="count" id="nav-ops"></span></a>
+    <a href="#map"><svg viewBox="0 0 16 16"><path d="M8 14.5s-4.5-4.6-4.5-8a4.5 4.5 0 0 1 9 0c0 3.4-4.5 8-4.5 8z"/><circle cx="8" cy="6.5" r="1.6"/></svg>Ops map<span class="count" id="nav-map"></span></a>
     <a href="#orders"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l2.5 2"/></svg>Standing orders<span class="count" id="nav-orders"></span></a>
     <a href="#supply"><svg viewBox="0 0 16 16"><path d="M1.5 2.5h2l1.6 8h7.4l1.5-5.5H4.3"/><circle cx="6" cy="13.5" r="1"/><circle cx="12" cy="13.5" r="1"/></svg>Supply run<span class="count" id="nav-supply"></span></a>
+    <a href="/control" id="nav-control" class="side-link-control" hidden><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="9"/><path d="M5 14.5h6M8 11.5v3M4 9l2.5-3 2 2 3-3.5"/></svg>Personal control</a>
   </nav>
+  <div class="mini-cal" id="mini-cal" aria-label="Month calendar"></div>
   <div class="side-foot">
     <span class="unit">HOME HRTH-01</span>
     <div class="me-row" id="me-row"><span id="me-chip"></span><button type="button" id="switch">Switch</button></div>
@@ -43,7 +47,7 @@
       <div class="crumb"><span class="slash">//</span><span class="label">Hearth / Home systems — HRTH-01</span></div>
       <div class="title-row">
         <h1>Home / Overview.</h1>
-        <div class="actions"><a class="btn" href="#orders" data-focus="rh-name">Add order</a><a class="btn" href="#supply" data-focus="li-text">Add supply</a></div>
+        <div class="actions"><button class="btn" type="button" id="find-open" aria-keyshortcuts="Meta+K Control+K /">Find <kbd>⌘K</kbd></button><a class="btn" href="#orders" data-focus="rh-name">Add order</a><a class="btn" href="#supply" data-focus="li-text">Add supply</a></div>
       </div>
       <p class="sub" id="brief">Schedule, standing orders and supplies.</p>
     </div>
@@ -58,8 +62,25 @@
     <div class="grid">
       <div class="col">
         <section class="panel" id="ops" aria-labelledby="week-h">
-          <div class="panel-head"><div><span class="label">Hearth / Calendar</span><h2 id="week-h">Ops / Schedule.</h2><p class="panel-sub">Next seven days</p></div><span class="hint" id="week-hint"></span></div>
+          <div class="panel-head"><div><span class="label">Hearth / Calendar</span><h2 id="week-h">Ops / Schedule.</h2><p class="panel-sub">This week, then later</p></div><span class="hint" id="week-hint"></span></div>
           <div id="week"><p class="note">Loading your calendar…</p></div>
+        </section>
+
+        <section class="panel" id="map" aria-labelledby="map-h">
+          <div class="panel-head"><div><span class="label">Hearth / Map</span><h2 id="map-h">Ops / Map.</h2><p class="panel-sub">Where your coming events are</p></div><div class="map-head-r"><span class="hint" id="map-hint"></span><button type="button" class="linkish hint" id="map-home">Set home</button></div></div>
+          <div class="map-view" id="map-view" role="region" aria-label="Map of this week's event locations"></div>
+          <div class="directions" id="directions" hidden aria-live="polite">
+            <div class="dir-head">
+              <div><span class="label" id="dir-label">Route / From home</span><h3 id="dir-title"></h3><p class="dir-sum" id="dir-sum"></p></div>
+              <button type="button" class="rbtn ghost" id="dir-close" aria-label="Close directions">✕</button>
+            </div>
+            <div class="dir-bar">
+              <div class="seg" role="group" aria-label="Travel by"><button type="button" data-mode="drive" aria-pressed="false">Drive</button><button type="button" data-mode="walk" aria-pressed="false">Walk</button><button type="button" data-mode="" aria-pressed="false" title="Walk under 2 km, drive above">Auto</button></div>
+              <span class="dir-links" id="dir-links"></span>
+            </div>
+            <ol class="dir-steps" id="dir-steps"></ol>
+          </div>
+          <ol class="map-key" id="map-key"></ol>
         </section>
       </div>
 
@@ -117,7 +138,32 @@
   </div>
 </div>
 
+<div class="overlay finder" id="venue" hidden>
+  <div class="dialog find" role="dialog" aria-modal="true" aria-labelledby="venue-h">
+    <form id="venue-form" class="venue-top">
+      <span class="label" id="venue-h">Venue / <span id="venue-event"></span></span>
+      <div class="venue-row">
+        <input type="text" id="venue-q" placeholder="Clinic, café, street and number…" autocomplete="off" spellcheck="false" aria-label="Search for a place" required minlength="3">
+        <button class="rbtn primary" type="submit">Search</button>
+      </div>
+    </form>
+    <ul class="find-list" id="venue-list" role="listbox" aria-label="Places found"></ul>
+    <div class="find-foot label"><span id="venue-foot">Search sends only what you type to OpenStreetMap</span><button type="button" class="linkish" id="venue-clear" hidden>Remove venue</button></div>
+  </div>
+</div>
+
+<div class="overlay finder" id="finder" hidden>
+  <div class="dialog find" role="dialog" aria-modal="true" aria-label="Find">
+    <input type="text" id="find-q" placeholder="Find chores, supplies, events, actions…" autocomplete="off" autocapitalize="off" spellcheck="false"
+           role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list">
+    <ul class="find-list" id="find-list" role="listbox" aria-label="Results"></ul>
+    <div class="find-foot label"><span>↑↓ Move</span><span>↵ Open</span><span>Esc Close</span></div>
+  </div>
+</div>
+
 <div class="toast" id="toast" hidden><span id="toast-msg"></span><button id="toast-undo" type="button">Undo</button></div>
+<script src="/static/vendor/maplibre-gl.js"></script>
+<script src="/static/vendor/pmtiles.js"></script>
 <script src="/static/hearth.js"></script>
 </body>
 </html>

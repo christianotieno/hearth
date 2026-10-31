@@ -77,6 +77,9 @@ echo "→ Desktop widget"
 mkdir -p "$WIDGETS"
 ln -sfn "$ROOT/desktop/hearth.widget" "$WIDGETS/hearth.widget"
 osascript -e 'tell application "System Events" to if not (exists login item "Übersicht") then make login item at end with properties {path:"/Applications/Übersicht.app", hidden:true}' >/dev/null
+# Übersicht doesn't watch inside a symlinked folder, so restart it to pick up new or changed widgets.
+osascript -e 'tell application "Übersicht" to quit' 2>/dev/null || true
+sleep 1
 open -a "Übersicht"
 
 echo

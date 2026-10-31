@@ -60,9 +60,15 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 - **macOS:** dark mode, an orange accent with a copper highlight, and a wallpaper drawn to the screen's resolution.
 - **iTerm2:** a "Hearth" profile, set as the default. It inherits your Default profile's font and changes only the colours.
 - **Shell:** sources `desktop/hearth.zsh` from `~/.zshrc`, which recolours p10k, bat and fzf to the terminal palette.
-- **Übersicht:** installs Übersicht, the Michroma and Barlow fonts, and a desktop widget showing the clock, the counts, the next events and the standing orders. It refreshes every 15 seconds.
+- **Übersicht:** installs Übersicht, the Michroma and Barlow fonts, and a desktop HUD made of these panels:
+  - **Home:** this week, standing orders and the supply run, from Hearth.
+  - **Weather:** from Open-Meteo, no key needed. Set the place in `desktop/hearth.widget/lib/hud.jsx`.
+  - **Clock:** a centre clock under the sun's arc.
+  - **Timeline:** the next 48 hours, with nights shaded.
+  - **System, Network and Power:** this Mac's own stats, including Tailscale.
+  - **Now playing:** Music or Spotify. macOS asks once whether Übersicht may control them.
 
-If the mini's `.local` name doesn't resolve, use its IP address. To change the address later, edit `~/.config/hearth/url`.
+If the mini's `.local` name doesn't resolve, use its IP address. To change the address later, edit `~/.config/hearth/url`. Hearth and weather data are cached in `~/.cache/hearth`, so the panels share one copy. After editing a widget, restart Übersicht to see the change.
 
 Remove it with `./scripts/install-desktop.sh --uninstall`.
 

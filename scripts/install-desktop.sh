@@ -51,10 +51,12 @@ defaults write -g AppleHighlightColor -string "0.886275 0.466667 0.239216 Other"
 read W H <<<"$(system_profiler SPDisplaysDataType | awk '/Resolution:/ { print $2, $4; exit }')"
 swiftc -O -o "$CONF/wallpaper" "$ROOT/desktop/wallpaper.swift"
 # A new file name each time: macOS keeps showing a cached image if the path doesn't change.
-rm -f "$CONF"/wallpaper*.png
 WALL="$CONF/wallpaper-$(date +%s).png"
 "$CONF/wallpaper" "$WALL" "${W:-3456}" "${H:-2234}"
 python3 -I "$ROOT/desktop/set-wallpaper.py" "$WALL"   # every Space and display, not just the one showing
+for old in "$CONF"/wallpaper-*.png; do                # only once nothing points at them
+  [[ "$old" == "$WALL" ]] || rm -f "$old"
+done
 
 echo "→ iTerm2 profile"
 mkdir -p "$DYN"

@@ -17,7 +17,7 @@ STORE = Path.home() / "Library/Application Support/com.apple.wallpaper/Store/Ind
 
 
 def desktops(store: dict):
-    """Every per-scope wallpaper entry that has a desktop choice."""
+    """Every per-scope wallpaper entry; each may hold a Desktop or a Linked choice."""
     for key in ("AllSpacesAndDisplays", "SystemDefault"):
         if isinstance(store.get(key), dict):
             yield store[key]
@@ -34,11 +34,11 @@ def main(image: Path) -> None:
     store = plistlib.loads(STORE.read_bytes())
     count = 0
     for entry in desktops(store):
-        if "Desktop" not in entry:
-            continue
-        entry["Desktop"]["Content"]["Choices"] = [dict(choice)]
-        entry["Desktop"]["Content"]["Shuffle"] = "$null"
-        count += 1
+        for slot in ("Desktop", "Linked"):  # Linked: the desktop and lock screen share one choice
+            if slot in entry:
+                entry[slot]["Content"]["Choices"] = [dict(choice)]
+                entry[slot]["Content"]["Shuffle"] = "$null"
+                count += 1
     backup = STORE.with_suffix(".plist.hearth-backup")  # the store as it was before Hearth, kept on reruns
     if not backup.exists():
         shutil.copy2(STORE, backup)

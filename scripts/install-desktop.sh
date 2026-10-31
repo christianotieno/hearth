@@ -20,6 +20,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   rm -f "$DYN/hearth.json"
   launchctl bootout "gui/$(id -u)/$HOTKEY_LABEL" 2>/dev/null || true
   rm -f "$HOTKEY_PLIST" "$CONF/hud-hotkey"
+  rm -rf "$HOME/Library/Screen Savers/Hearth.saver"
   rm -f "$WIDGETS/hearth.widget"
   if [[ -f "$CONF/iterm-default-guid" ]]; then
     defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string "$(cat "$CONF/iterm-default-guid")"
@@ -61,6 +62,9 @@ python3 -I "$ROOT/desktop/set-wallpaper.py" "$WALL"   # every Space and display,
 for old in "$CONF"/wallpaper-*.png; do                # only once nothing points at them
   [[ "$old" == "$WALL" ]] || rm -f "$old"
 done
+
+echo "→ Screen saver"
+"$ROOT/desktop/install-saver.sh" "$WALL"
 
 echo "→ iTerm2 profile"
 mkdir -p "$DYN"

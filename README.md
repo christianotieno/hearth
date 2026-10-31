@@ -57,7 +57,7 @@ There are no passwords. Anyone on the home network can use Hearth, so keep it of
 
 `./scripts/install-desktop.sh http://<mac-mini-address>:8787` gives any Mac that uses Hearth the same look:
 
-- **macOS:** dark mode, an orange accent with a copper highlight, and a wallpaper drawn to the screen's resolution.
+- **macOS:** dark mode, an orange accent with a copper highlight, a wallpaper drawn to the screen's resolution, and a screen saver made from it that drifts slowly under an ember glow.
 - **iTerm2:** a "Hearth" profile, set as the default. It inherits your Default profile's font and changes only the colours.
 - **Shell:** sources `desktop/hearth.zsh` from `~/.zshrc`, which recolours p10k, bat and fzf to the terminal palette.
 - **Übersicht:** installs Übersicht, the Michroma and Barlow fonts, and a desktop HUD made of these panels:

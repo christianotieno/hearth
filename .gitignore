@@ -8,3 +8,4 @@ data/*.db-*
 logs/
 data/map/
 .vscode/
+data/brief*.html

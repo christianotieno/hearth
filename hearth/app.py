@@ -481,6 +481,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         """Shown on request in the control room, to type into Health Auto Export."""
         return {"key": settings.health_key}
 
+    @app.get("/control/brief", dependencies=[Depends(local_only)])
+    def morning_brief():
+        """This morning's brief, written by the scheduled Claude run (scripts/morning-brief.sh)."""
+        path = settings.db_path.parent / "brief.html"
+        if not path.exists():
+            raise HTTPException(404, "No brief yet. It's written each weekday morning by scripts/morning-brief.sh.")
+        return FileResponse(path, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
     @app.get("/control", dependencies=[Depends(local_only)])
     def control_page():
         return FileResponse(STATIC / "control.html", headers={"Cache-Control": "no-cache"})

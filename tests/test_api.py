@@ -621,3 +621,13 @@ def test_imessage_thread_reads_without_reactions(tmp_path, monkeypatch):
         ("Amani", "Dinner at 8?", False, False), ("", "Yes!", True, False), ("Amani", "", False, True)]
 
     assert messages._plain("<style>p{}</style><p>Hi&nbsp;there</p><p>Line&amp;two</p>") == "Hi there\nLine&two"
+
+
+def test_morning_brief_is_for_this_mac_only(tmp_path):
+    settings = Settings(host="127.0.0.1", port=0, tz=TZ, db_path=tmp_path / "t.db")
+    app = create_app(settings, Store(settings.db_path), CalendarFeed([], TZ))
+    here = TestClient(app, client=("127.0.0.1", 50000))
+    assert here.get("/control/brief").status_code == 404  # none written yet
+    (tmp_path / "brief.html").write_text("<p>Good morning</p>")
+    assert "Good morning" in here.get("/control/brief").text
+    assert TestClient(app, client=("192.168.1.20", 50000)).get("/control/brief").status_code == 404

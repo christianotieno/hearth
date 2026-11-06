@@ -21,6 +21,7 @@
   <nav aria-label="Sections">
     <span class="label">Control room</span>
     <a href="/"><svg viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7"/></svg>Home overview</a>
+    <a href="#plan"><svg viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13"/><path d="M5 5h6M5 8h6M5 11h4"/></svg>Command Centre</a>
     <a href="/control/brief"><svg viewBox="0 0 16 16"><path d="M1.5 11.5h13M4.5 11.5a3.5 3.5 0 0 1 7 0M8 3.5v2M3 6l1.2 1.2M13 6l-1.2 1.2"/></svg>Morning brief</a>
     <a href="#github" class="on"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5.5" r="1.6"/><path d="M4 5.1v5.8M12 7.1c0 3-8 1.5-8 3.8"/></svg>GitHub<span class="count" id="nav-gh"></span></a>
     <a href="#health"><svg viewBox="0 0 16 16"><path d="M8 14S1.5 10 1.5 5.5A3.2 3.2 0 0 1 8 4a3.2 3.2 0 0 1 6.5 1.5C14.5 10 8 14 8 14z"/></svg>Health</a>
@@ -75,6 +76,11 @@
         </section>
       </div>
       <div class="col">
+        <section class="panel" id="plan" aria-labelledby="plan-h">
+          <div class="panel-head"><div><span class="label">Control / Plan</span><h2 id="plan-h">Command / Centre.</h2><p class="panel-sub">Priorities, money, jobs and papers. Read it on Sundays.</p></div></div>
+          <p class="note">The plan lives in a Claude doc. The dates, replies you're waiting on and recurring jobs from it are on the home page.</p>
+          <a class="btn connect" href="https://claude.ai/artifact/HbNF68FGRBz3VBBeLFGmM4" target="_blank" rel="noopener">Open the Command Centre ↗</a>
+        </section>
         <section class="panel" id="network" aria-labelledby="net-h">
           <div class="panel-head"><div><span class="label">Control / Network</span><h2 id="net-h">Network / Home.</h2><p class="panel-sub" id="net-sub">Router traffic and latency, sampled every minute</p></div><span class="hint" id="net-hint"></span></div>
           <div id="net"><p class="note">Reading the router…</p></div>

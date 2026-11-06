@@ -423,7 +423,7 @@ $("#refresh").addEventListener("click", () => { toast("Refreshing every sourceâ€
 const navLinks = [...document.querySelectorAll("nav a[href^='#']")];
 addEventListener("scroll", () => {
   let on = "github";
-  for (const id of ["social", "messages", "network", "aoc", "fitness", "health"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
+  for (const id of ["social", "messages", "network", "plan", "aoc", "fitness", "health"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }, { passive: true });
 load();

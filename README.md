@@ -83,6 +83,7 @@ Replies and papers the house is waiting for from other people: the bank's answer
 
 | Card | Source | Setup |
 |---|---|---|
+| Command Centre | A link to the household plan, a Claude doc: priorities, money, jobs, papers | None |
 | GitHub | GitHub API: contribution calendar, streak, open PRs, reviews waiting, top repos and their views | Uses the `gh` login on this Mac, or `HEARTH_GITHUB_TOKEN` |
 | Advent of Code | Stars by day for the latest event, a private leaderboard, stars in every year, countdown to December. Fetched at most every 15 minutes | `HEARTH_AOC_SESSION` (the site's `session` cookie) and `HEARTH_AOC_LEADERBOARD` |
 | Strava | This week, 12 weeks of distance, year and all-time totals, recent activities with route shapes. Garmin activities that sync to Strava show up too | Your own Strava app: `HEARTH_STRAVA_CLIENT_ID`, `HEARTH_STRAVA_CLIENT_SECRET`, callback domain `localhost`; then **Connect Strava** on the page |

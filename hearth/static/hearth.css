@@ -549,3 +549,28 @@ form.add select { background: rgb(0 0 0 / .3); border: 1px solid var(--line-stro
 .r-from { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--dim); }
 .r-from b { color: var(--ink); overflow-wrap: anywhere; }
 .r-mail .r-text { font-size: 14px; color: var(--ink); }
+
+/* ---------- Launch (control room) ---------- */
+.launch .gauge { grid-column: 1 / -1; }
+.launch .gauge .pace { position: absolute; top: -3px; bottom: -3px; width: 1px; left: calc(var(--pace) * 100%); background: var(--faint); }
+.launch .r[data-state="done"] .gauge i { background: var(--copper); }
+.launch .r[data-state="behind"] .gauge i { background: var(--amber); }
+.launch .r[data-state="behind"] .pill { color: var(--amber); border-color: rgb(var(--amber-rgb) / .35); background: var(--amber-soft); }
+.launch .r[data-state="done"] .pill { color: var(--copper); border-color: var(--copper); }
+.launch .r-num { font-family: var(--num); font-weight: 600; color: var(--ink); }
+.launch .la-log { display: flex; gap: 6px; grid-column: 1 / -1; }
+.launch .la-log input { background: rgb(0 0 0 / .3); border: 1px solid var(--line-strong); padding: 5px 8px; min-width: 0; color: var(--ink); }
+.launch .la-log input[type="number"] { width: 72px; font-family: var(--num); }
+.launch .la-log input[type="text"] { flex: 1; }
+.la-add { margin-top: 10px; }
+.la-add summary { cursor: pointer; list-style: none; }
+.la-add summary::-webkit-details-marker { display: none; }
+.la-add[open] summary { margin-bottom: 4px; }
+.la-gates-head { margin-top: 18px; }
+.gates .item .g-due { font-family: var(--num); font-size: 12px; color: var(--faint); white-space: nowrap; }
+.gates .item[data-state="over"] .g-due { color: var(--red); }
+.gates .item[data-state="done"] label { color: var(--faint); text-decoration: line-through; }
+form.add input[type="date"] { background: rgb(0 0 0 / .3); border: 1px solid var(--line-strong); padding: 6px 8px; color: var(--ink); font-family: var(--num); }
+form.add #g-target { width: 80px; flex: none; }
+form.add #g-unit { flex: 0 1 110px; }
+@media (max-width: 640px) { .launch .r { grid-template-columns: minmax(0, 1fr); } .launch .r-actions { grid-row: auto; flex-wrap: wrap; } }

@@ -15,6 +15,7 @@ from urllib.parse import quote
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import launch
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
 from .control import ControlRoom
@@ -111,6 +112,41 @@ class WaitPatch(BaseModel):
     who: str | None = Field(default=None, min_length=1, max_length=60)
     since: str | None = Field(default=None, pattern=DATE)
     chase: str | None = Field(default=None, pattern=DATE)
+
+
+class GoalIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)
+    name: str = Field(min_length=1, max_length=60)
+    unit: str = Field(min_length=1, max_length=20)
+    target: float = Field(gt=0, le=10_000_000)
+    start: str | None = Field(default=None, pattern=DATE)  # default: today
+    due: str = Field(pattern=DATE)
+
+
+class GoalPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    unit: str | None = Field(default=None, min_length=1, max_length=20)
+    target: float | None = Field(default=None, gt=0, le=10_000_000)
+    start: str | None = Field(default=None, pattern=DATE)
+    due: str | None = Field(default=None, pattern=DATE)
+
+
+class LogIn(BaseModel):
+    amount: float = Field(default=1, ge=-10_000_000, le=10_000_000)
+    day: str | None = Field(default=None, pattern=DATE)  # default: today
+    note: str = Field(default="", max_length=120)
+
+
+class GateIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    due: str | None = Field(default=None, pattern=DATE)
+
+
+class GatePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    due: str | None = Field(default=None, pattern=DATE)
+    done: str | None = Field(default=None, pattern=DATE)
 
 
 class CheckIn(BaseModel):
@@ -510,6 +546,65 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     def health_key():
         """Shown on request in the control room, to type into Health Auto Export."""
         return {"key": settings.health_key}
+
+    # ---------- Launch: personal goals and gates. This Mac only, and no live notice to the shared pages. ----------
+
+    def today() -> str:
+        return datetime.now(settings.tz).date().isoformat()
+
+    def must(row, what: str):
+        if row is None:
+            raise HTTPException(404, f"No such {what}")
+        return row
+
+    @app.get("/api/launch", dependencies=[Depends(local_only)])
+    def launch_state():
+        return launch.snapshot(store, datetime.now(settings.tz).date())
+
+    @app.post("/api/launch/goals", status_code=201, dependencies=[Depends(local_only)])
+    def add_goal(body: GoalIn):
+        start = body.start or today()
+        if body.due <= start:
+            raise HTTPException(422, "The deadline must be after the start")
+        return store.add_goal(body.name.strip(), body.unit.strip(), body.target, start, body.due, body.id)
+
+    @app.patch("/api/launch/goals/{row_id}", dependencies=[Depends(local_only)])
+    def edit_goal(row_id: str, body: GoalPatch):
+        return must(store.update("goals", row_id, body.model_dump(exclude_unset=True)), "goal")
+
+    @app.delete("/api/launch/goals/{row_id}", dependencies=[Depends(local_only)])
+    def delete_goal(row_id: str):
+        must(store.delete("goals", row_id) or None, "goal")
+        return {"ok": True}
+
+    @app.post("/api/launch/goals/{row_id}/log", status_code=201, dependencies=[Depends(local_only)])
+    def log_goal(row_id: str, body: LogIn):
+        if body.amount == 0:
+            raise HTTPException(422, "Log something other than zero")
+        return must(store.log_goal(row_id, body.day or today(), body.amount, body.note.strip()), "goal")
+
+    @app.get("/api/launch/goals/{row_id}/log", dependencies=[Depends(local_only)])
+    def goal_history(row_id: str):
+        must(store.get("goals", row_id), "goal")
+        return store.goal_log(row_id)
+
+    @app.delete("/api/launch/log/{row_id}", dependencies=[Depends(local_only)])
+    def undo_log(row_id: str):
+        must(store.delete("goal_log", row_id) or None, "log entry")
+        return {"ok": True}
+
+    @app.post("/api/launch/gates", status_code=201, dependencies=[Depends(local_only)])
+    def add_gate(body: GateIn):
+        return store.add_gate(body.name.strip(), body.due, body.id)
+
+    @app.patch("/api/launch/gates/{row_id}", dependencies=[Depends(local_only)])
+    def edit_gate(row_id: str, body: GatePatch):
+        return must(store.update("gates", row_id, body.model_dump(exclude_unset=True)), "gate")
+
+    @app.delete("/api/launch/gates/{row_id}", dependencies=[Depends(local_only)])
+    def delete_gate(row_id: str):
+        must(store.delete("gates", row_id) or None, "gate")
+        return {"ok": True}
 
     @app.get("/control/brief", dependencies=[Depends(local_only)])
     def morning_brief():

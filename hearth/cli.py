@@ -15,6 +15,11 @@ just as if someone had tapped the button. Point it elsewhere with HEARTH_URL.
     wait TEXT --on WHO [--chase N]   add something we're waiting for (chase in N days, default 7)
     nudged TEXT                 you chased it: check again in a week
     heard TEXT                  it came: take it off the list
+    launch                      launch goals against their pace, and the gates (this Mac only)
+    log GOAL [AMOUNT] [--note N]     log progress on a goal (default 1; negative to correct)
+    goal NAME --target N --unit U --due YYYY-MM-DD   add a launch goal
+    gate NAME [--due YYYY-MM-DD]     add a go/no-go gate
+    passed GATE                 mark a gate passed today
 
 Names match case-insensitively, by a unique part of the name ("bed" finds "Change the bedsheets").
 Add --json to any read command for machine-readable output.
@@ -164,6 +169,24 @@ class Hearth:
         self.call("DELETE", f"/api/waits/{w['id']}")
         return w
 
+    def launch(self) -> dict:
+        return self.call("GET", "/api/launch")
+
+    def log(self, goal: str, amount: float, note: str) -> tuple[dict, dict]:
+        g = find(self.launch()["goals"], goal, "name", "goal")
+        return g, self.call("POST", f"/api/launch/goals/{g['id']}/log", {"amount": amount, "note": note})
+
+    def add_goal(self, name: str, target: float, unit: str, due: str, start: str | None) -> dict:
+        return self.call("POST", "/api/launch/goals", {"name": name, "target": target, "unit": unit, "due": due,
+                                                       "start": start or self.today.isoformat()})
+
+    def add_gate(self, name: str, due: str | None) -> dict:
+        return self.call("POST", "/api/launch/gates", {"name": name, "due": due})
+
+    def passed(self, gate: str) -> dict:
+        g = find([x for x in self.launch()["gates"] if not x["done"]], gate, "name", "open gate")
+        return self.call("PATCH", f"/api/launch/gates/{g['id']}", {"done": self.today.isoformat()})
+
     def got(self, text: str) -> dict:
         open_items = [i for i in self.state()["items"] if not i["done"]]
         item = find(open_items, text, "text", "supply item")
@@ -194,6 +217,28 @@ def show_waits(waits: list[dict], today: date) -> list[str]:
         days = (today - date.fromisoformat(w["since"])).days
         lines.append(f"  {w['status']['label']:<16} {w['who']}: {w['text']} · {days}d")
     return lines or ["  nothing pending"]
+
+
+def num(n: float) -> str:
+    return f"{n:,.0f}" if float(n).is_integer() or abs(n) >= 10 else f"{n:,.1f}"
+
+
+def show_launch(st: dict) -> list[str]:
+    lines = ["Goals"]
+    for g in st["goals"]:
+        week = f" · +{num(g['week'])} this week" if g["week"] else ""
+        lines.append(f"  {g['status']['label']:<28} {g['name']}: {num(g['progress'])} / {num(g['target'])} {g['unit']}"
+                     f" · by {g['due']}{week}")
+    if not st["goals"]:
+        lines.append("  none")
+    lines += ["", "Gates"]
+    for g in st["gates"]:
+        mark = "x" if g["done"] else "!" if g["state"] == "over" else " "
+        when = f" · passed {g['done']}" if g["done"] else f" · by {g['due']}" if g["due"] else ""
+        lines.append(f"  [{mark}] {g['name']}{when}")
+    if not st["gates"]:
+        lines.append("  none")
+    return lines
 
 
 def run(h: Hearth, args) -> str:
@@ -239,6 +284,29 @@ def run(h: Hearth, args) -> str:
     if args.cmd == "heard":
         w = h.heard(" ".join(args.text))
         return f"Heard back: {w['who']}: {w['text']}"
+    if args.cmd == "launch":
+        st = h.launch()
+        return json.dumps(st, indent=2) if args.json else "\n".join(show_launch(st))
+    if args.cmd == "log":
+        words = list(args.goal)
+        amount = 1.0
+        if len(words) > 1:
+            try:
+                amount = float(words[-1])
+                words = words[:-1]
+            except ValueError:
+                pass
+        g, row = h.log(" ".join(words), amount, args.note or "")
+        return f"Logged {'+' if amount > 0 else ''}{num(amount)} {g['unit']}: {g['name']}"
+    if args.cmd == "goal":
+        g = h.add_goal(" ".join(args.name), args.target, args.unit, args.due, args.start)
+        return f"Goal: {g['name']}, {num(g['target'])} {g['unit']} by {g['due']}"
+    if args.cmd == "gate":
+        g = h.add_gate(" ".join(args.name), args.due)
+        return f"Gate: {g['name']}" + (f" by {g['due']}" if g["due"] else "")
+    if args.cmd == "passed":
+        g = h.passed(" ".join(args.name))
+        return f"Passed: {g['name']} ({g['done']})"
     if args.cmd == "done":
         r = h.done(" ".join(args.name), args.by)
         return f"Done: {r['name']} (next in {r['every']} days)"
@@ -255,7 +323,7 @@ def run(h: Hearth, args) -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="hearth", description="Hearth from the terminal.")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("brief", "orders", "supply", "waiting"):
+    for name in ("brief", "orders", "supply", "waiting", "launch"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     ev = sub.add_parser("events")
     ev.add_argument("--days", type=int, default=7)
@@ -278,6 +346,19 @@ def parser() -> argparse.ArgumentParser:
     wait.add_argument("--by")
     sub.add_parser("nudged").add_argument("text", nargs="+")
     sub.add_parser("heard").add_argument("text", nargs="+")
+    log = sub.add_parser("log")
+    log.add_argument("goal", nargs="+", help="goal name, then optionally the amount")
+    log.add_argument("--note")
+    goal = sub.add_parser("goal")
+    goal.add_argument("name", nargs="+")
+    goal.add_argument("--target", type=float, required=True)
+    goal.add_argument("--unit", required=True)
+    goal.add_argument("--due", required=True)
+    goal.add_argument("--start", help="when the pace is measured from (default today)")
+    gate = sub.add_parser("gate")
+    gate.add_argument("name", nargs="+")
+    gate.add_argument("--due")
+    sub.add_parser("passed").add_argument("name", nargs="+")
     return p
 
 

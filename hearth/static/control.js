@@ -17,7 +17,7 @@ function ago(iso) {
 }
 const ok = d => d && d.status === "ok";
 let data = null, toastTimer;
-function toast(msg) { $("#toast-msg").textContent = msg; $("#toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("#toast").hidden = true; }, 5000); }
+function toast(msg) { $("#toast-msg").textContent = msg; $("#toast").hidden = false; $("#toast-undo").hidden = true; undoFn = null; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("#toast").hidden = true; }, 5000); }
 function setConn(cls, text) { const el = $("#conn"); el.className = `conn ${cls}`; el.textContent = text; }
 
 /* ---------- Shared bits ---------- */
@@ -409,6 +409,106 @@ $("#soc").addEventListener("submit", async e => {
   } catch { toast("That didn't save. Try again."); }
 });
 
+/* ---------- Launch ---------- */
+let launch = null, undoFn = null;
+const fmtDay = iso => new Date(`${iso}T12:00`).toLocaleDateString([], { day: "numeric", month: "short", year: iso.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric" });
+const num = n => Number.isInteger(n) || Math.abs(n) >= 10 ? Math.round(n).toLocaleString("en") : n.toLocaleString("en", { maximumFractionDigits: 1 });
+async function call(method, path, body) {
+  const res = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(`${method} ${path} → ${res.status}`);
+  return res.json();
+}
+function undoToast(msg, undo) {
+  toast(msg); undoFn = undo; $("#toast-undo").hidden = !undo;
+}
+$("#toast-undo").addEventListener("click", async () => {
+  const f = undoFn; undoFn = null; $("#toast").hidden = true; $("#toast-undo").hidden = true;
+  if (f) { try { await f(); } catch { toast("That didn't undo. Try again."); } loadLaunch(); }
+});
+async function loadLaunch() {
+  try { launch = await call("GET", "/api/launch"); renderLaunch(); } catch { $("#goals").innerHTML = `<li class="note">Can't load the launch goals.</li>`; }
+}
+function renderLaunch() {
+  const { goals, gates } = launch;
+  const late = goals.filter(g => ["behind", "over"].includes(g.status.state)).length;
+  const gatesLate = gates.filter(g => g.state === "over").length;
+  $("#nav-launch").textContent = late + gatesLate || "";
+  $("#nav-launch").className = `count ${late + gatesLate ? "hot" : ""}`;
+  $("#la-hint").textContent = goals.length ? (late ? `${late} behind pace` : "All on pace") : "";
+  $("#goals").innerHTML = goals.length ? goals.map(g => {
+    const fill = Math.min(1, g.progress / g.target), pace = Math.min(1, g.status.expected / g.target);
+    const week = g.week ? ` · +${num(g.week)} this week` : "";
+    return `
+    <li class="r" data-state="${g.status.state}" data-id="${esc(g.id)}">
+      <div><div class="r-head"><span class="r-name">${esc(g.name)}</span></div>
+        <div class="r-meta"><span class="r-num">${num(g.progress)} / ${num(g.target)}</span> ${esc(g.unit)} · by ${fmtDay(g.due)}${week}</div></div>
+      <div class="r-actions">
+        <span class="pill">${esc(g.status.label)}</span>
+        <button class="rbtn primary" type="button" data-act="plus" ${g.status.state === "done" ? "disabled" : ""} title="Log one ${esc(g.unit)}">+1</button>
+        <button class="rbtn" type="button" data-act="log">Log…</button>
+        <button class="rbtn ghost" type="button" data-act="remove" aria-label="Remove ${esc(g.name)}">✕</button>
+      </div>
+      <div class="gauge" aria-hidden="true"><i style="--fill:${fill.toFixed(3)}"></i>${g.status.state !== "done" ? `<b class="pace" style="--pace:${pace.toFixed(3)}" title="Where a steady pace would be today"></b>` : ""}</div>
+    </li>`;
+  }).join("") : `<li class="note">No goals yet. Add one below, with a number and a deadline.</li>`;
+  $("#gates-hint").textContent = gates.length ? `${gates.filter(g => g.done).length} of ${gates.length} passed` : "";
+  $("#gates").innerHTML = gates.length ? gates.map(g => `
+    <li class="item" data-state="${g.state}" data-id="${esc(g.id)}">
+      <input type="checkbox" id="gate-${esc(g.id)}" ${g.done ? "checked" : ""}>
+      <label for="gate-${esc(g.id)}">${esc(g.name)}</label>
+      <span class="g-due">${g.done ? `Passed ${fmtDay(g.done)}` : g.due ? `${g.state === "over" ? "Overdue · " : "By "}${fmtDay(g.due)}` : ""}</span>
+      <button class="rbtn ghost" type="button" data-act="remove" aria-label="Remove ${esc(g.name)}">✕</button>
+    </li>`).join("") : `<li class="note">No gates yet: the checks that must pass before the move, like "PR granted".</li>`;
+}
+async function logGoal(g, amount, note = "") {
+  const row = await call("POST", `/api/launch/goals/${g.id}/log`, { amount, note });
+  undoToast(`${g.name}: ${amount > 0 ? "+" : ""}${num(amount)} ${g.unit}`, () => call("DELETE", `/api/launch/log/${row.id}`));
+  await loadLaunch();
+}
+$("#goals").addEventListener("click", async e => {
+  const btn = e.target.closest("button"); if (!btn || !btn.dataset.act) return;
+  const li = btn.closest(".r"), g = launch.goals.find(x => x.id === li.dataset.id); if (!g) return;
+  try {
+    if (btn.dataset.act === "plus") await logGoal(g, 1);
+    else if (btn.dataset.act === "log") {
+      const open = li.querySelector(".la-log");
+      if (open) return open.remove();
+      li.insertAdjacentHTML("beforeend", `<form class="la-log"><input type="number" step="any" value="1" aria-label="Amount" required><input type="text" maxlength="120" placeholder="Note (optional): chapter 5, mock with Ana…" aria-label="Note"><button class="rbtn" type="submit">Log</button></form>`);
+      li.querySelector(".la-log input").select();
+    } else if (btn.dataset.act === "remove") {
+      if (!btn.classList.contains("armed")) { btn.classList.add("armed"); btn.textContent = "Remove?"; setTimeout(() => { btn.classList.remove("armed"); btn.textContent = "✕"; }, 3000); return; }
+      await call("DELETE", `/api/launch/goals/${g.id}`); toast(`Removed ${g.name} and its log`); await loadLaunch();
+    }
+  } catch { toast("That didn't save. Try again."); }
+});
+$("#goals").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, g = launch.goals.find(x => x.id === f.closest(".r").dataset.id);
+  const amount = parseFloat(f.querySelector("input[type=number]").value);
+  if (!g || !amount) return;
+  try { await logGoal(g, amount, f.querySelector("input[type=text]").value.trim()); } catch { toast("That didn't save. Try again."); }
+});
+$("#gates").addEventListener("change", async e => {
+  const li = e.target.closest(".item"); if (!li) return;
+  try { await call("PATCH", `/api/launch/gates/${li.dataset.id}`, { done: e.target.checked ? launch.today : null }); await loadLaunch(); } catch { toast("That didn't save. Try again."); }
+});
+$("#gates").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act=remove]"); if (!btn) return;
+  if (!btn.classList.contains("armed")) { btn.classList.add("armed"); btn.textContent = "Remove?"; setTimeout(() => { btn.classList.remove("armed"); btn.textContent = "✕"; }, 3000); return; }
+  try { await call("DELETE", `/api/launch/gates/${btn.closest(".item").dataset.id}`); await loadLaunch(); } catch { toast("That didn't save. Try again."); }
+});
+$("#goal-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    await call("POST", "/api/launch/goals", { name: $("#g-name").value.trim(), target: parseFloat($("#g-target").value), unit: $("#g-unit").value.trim(), due: $("#g-due").value });
+    e.target.reset(); await loadLaunch();
+  } catch { toast("Check the goal: it needs a number and a deadline after today."); }
+});
+$("#gate-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try { await call("POST", "/api/launch/gates", { name: $("#gt-name").value.trim(), due: $("#gt-due").value || null }); e.target.reset(); await loadLaunch(); } catch { toast("That didn't save. Try again."); }
+});
+
 /* ---------- Load ---------- */
 async function load(refresh = false) {
   try {
@@ -422,10 +522,10 @@ async function load(refresh = false) {
 $("#refresh").addEventListener("click", () => { toast("Refreshing every source…"); load(true); });
 const navLinks = [...document.querySelectorAll("nav a[href^='#']")];
 addEventListener("scroll", () => {
-  let on = "github";
-  for (const id of ["social", "messages", "network", "plan", "aoc", "fitness", "health"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
+  let on = "launch";
+  for (const id of ["social", "messages", "network", "plan", "aoc", "fitness", "health", "github"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }, { passive: true });
-load();
-setInterval(load, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+load(); loadLaunch();
+setInterval(() => { load(); loadLaunch(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); loadLaunch(); } });

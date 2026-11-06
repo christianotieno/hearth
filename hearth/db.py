@@ -39,6 +39,30 @@ CREATE TABLE IF NOT EXISTS waits (
     at    INTEGER NOT NULL,     -- ms since epoch
     by    TEXT                  -- member id who added it
 );
+CREATE TABLE IF NOT EXISTS goals (
+    id     TEXT PRIMARY KEY,
+    name   TEXT NOT NULL,
+    unit   TEXT NOT NULL,       -- what's counted: 'chapters', 'problems', '€'
+    target REAL NOT NULL,
+    start  TEXT NOT NULL,       -- YYYY-MM-DD the pace is measured from
+    due    TEXT NOT NULL,       -- YYYY-MM-DD
+    at     INTEGER NOT NULL     -- ms since epoch, list order
+);
+CREATE TABLE IF NOT EXISTS goal_log (
+    id     TEXT PRIMARY KEY,
+    goal   TEXT NOT NULL,       -- goals.id
+    day    TEXT NOT NULL,       -- YYYY-MM-DD
+    amount REAL NOT NULL,       -- negative to correct a mistake
+    note   TEXT NOT NULL DEFAULT '',
+    at     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gates (
+    id   TEXT PRIMARY KEY,
+    name TEXT NOT NULL,         -- a go/no-go check, e.g. 'PR granted', 'Offer signed'
+    due  TEXT,                  -- YYYY-MM-DD it should pass by; NULL = no date
+    done TEXT,                  -- YYYY-MM-DD it passed; NULL = not yet
+    at   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS checks (
     id   TEXT PRIMARY KEY,
     uid  TEXT NOT NULL,         -- calendar event UID: a repeating event keeps one list
@@ -94,6 +118,8 @@ TABLES = {
     "items": ("text", "done", "by"),
     "checks": ("text",),
     "waits": ("text", "who", "since", "chase"),
+    "goals": ("name", "unit", "target", "start", "due"),
+    "gates": ("name", "due", "done"),
 }
 
 
@@ -173,6 +199,42 @@ class Store:
                     "VALUES (:id, :text, :who, :since, :chase, :at, :by)", row)
         return row
 
+    # ---------- Launch: goals with a target and a deadline, and go/no-go gates (personal, /control only) ----------
+
+    def add_goal(self, name: str, unit: str, target: float, start: str, due: str, row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "name": name, "unit": unit, "target": target, "start": start, "due": due,
+               "at": now_ms()}
+        self._write("INSERT OR REPLACE INTO goals (id, name, unit, target, start, due, at) "
+                    "VALUES (:id, :name, :unit, :target, :start, :due, :at)", row)
+        return row
+
+    def log_goal(self, goal: str, day: str, amount: float, note: str = "") -> dict | None:
+        if not self.get("goals", goal):
+            return None
+        row = {"id": new_id(), "goal": goal, "day": day, "amount": amount, "note": note, "at": now_ms()}
+        self._write("INSERT INTO goal_log (id, goal, day, amount, note, at) VALUES (:id, :goal, :day, :amount, :note, :at)", row)
+        return row
+
+    def goal_totals(self, since: str) -> dict[str, dict]:
+        """Per goal: everything logged, what was logged since `since`, and the last day anything was."""
+        rows = self._rows("SELECT goal, SUM(amount) AS total, SUM(CASE WHEN day >= ? THEN amount ELSE 0 END) AS recent, "
+                          "MAX(day) AS last FROM goal_log GROUP BY goal", (since,))
+        return {r["goal"]: r for r in rows}
+
+    def goal_log(self, goal: str, limit: int = 20) -> list[dict]:
+        return self._rows("SELECT * FROM goal_log WHERE goal = ? ORDER BY day DESC, at DESC LIMIT ?", (goal, limit))
+
+    def goals(self) -> list[dict]:
+        return self._rows("SELECT * FROM goals ORDER BY due, at")
+
+    def gates(self) -> list[dict]:
+        return self._rows("SELECT * FROM gates ORDER BY done IS NOT NULL, due IS NULL, due, at")
+
+    def add_gate(self, name: str, due: str | None, row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "name": name, "due": due, "done": None, "at": now_ms()}
+        self._write("INSERT OR REPLACE INTO gates (id, name, due, done, at) VALUES (:id, :name, :due, :done, :at)", row)
+        return row
+
     def add_check(self, uid: str, text: str, row_id: str | None = None, at: int | None = None) -> dict:
         row = {"id": row_id or new_id(), "uid": uid, "text": text, "at": at or now_ms()}
         self._write("INSERT OR REPLACE INTO checks (id, uid, text, at) VALUES (:id, :uid, :text, :at)", row)
@@ -205,6 +267,8 @@ class Store:
             self._write("UPDATE checks_done SET by = NULL WHERE by = ?", (row_id,))
         if table == "checks":
             self._write("DELETE FROM checks_done WHERE check_id = ?", (row_id,))
+        if table == "goals":
+            self._write("DELETE FROM goal_log WHERE goal = ?", (row_id,))
         return self._write(f"DELETE FROM {table} WHERE id = ?", (row_id,)) > 0
 
     def clear_done_items(self) -> int:

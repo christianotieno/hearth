@@ -21,6 +21,7 @@
   <nav aria-label="Sections">
     <span class="label">Control room</span>
     <a href="/"><svg viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7"/></svg>Home overview</a>
+    <a href="#launch"><svg viewBox="0 0 16 16"><path d="M8 1.5c2.5 1.8 3.5 4.5 3 8l-1.5 2h-3L5 9.5c-.5-3.5.5-6.2 3-8z"/><circle cx="8" cy="6" r="1.2"/><path d="M5.2 9.8 3 12.5l2.5.3M10.8 9.8l2.2 2.7-2.5.3M7 13.5l1 1.5 1-1.5"/></svg>Launch<span class="count" id="nav-launch"></span></a>
     <a href="#plan"><svg viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13"/><path d="M5 5h6M5 8h6M5 11h4"/></svg>Command Centre</a>
     <a href="/control/brief"><svg viewBox="0 0 16 16"><path d="M1.5 11.5h13M4.5 11.5a3.5 3.5 0 0 1 7 0M8 3.5v2M3 6l1.2 1.2M13 6l-1.2 1.2"/></svg>Morning brief</a>
     <a href="#github" class="on"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5.5" r="1.6"/><path d="M4 5.1v5.8M12 7.1c0 3-8 1.5-8 3.8"/></svg>GitHub<span class="count" id="nav-gh"></span></a>
@@ -58,6 +59,28 @@
 
     <div class="grid">
       <div class="col">
+        <section class="panel" id="launch" aria-labelledby="la-h">
+          <div class="panel-head"><div><span class="label">Control / Launch</span><h2 id="la-h">Launch / Frontier.</h2><p class="panel-sub">Goals against a steady pace to the deadline, and the gates before the move</p></div><span class="hint" id="la-hint"></span></div>
+          <ul class="rhythms launch" id="goals"><li class="note">Loading goals…</li></ul>
+          <details class="la-add"><summary class="linkish hint">Add a goal</summary>
+            <form class="add" id="goal-form">
+              <input type="text" id="g-name" placeholder="Finish DDIA" aria-label="Goal" maxlength="60" required>
+              <input type="number" id="g-target" placeholder="12" aria-label="Target" min="0.1" step="any" required>
+              <input type="text" id="g-unit" placeholder="chapters" aria-label="Counted in" maxlength="20" required>
+              <label for="g-due">by <input type="date" id="g-due" required></label>
+              <button class="rbtn" type="submit">Add goal</button>
+            </form>
+          </details>
+          <div class="sub-head la-gates-head"><span class="label">Gates / Go, no-go</span><span class="hint" id="gates-hint"></span></div>
+          <ul class="list gates" id="gates"></ul>
+          <details class="la-add"><summary class="linkish hint">Add a gate</summary>
+            <form class="add" id="gate-form">
+              <input type="text" id="gt-name" placeholder="PR granted" aria-label="Gate" maxlength="80" required>
+              <label for="gt-due">by <input type="date" id="gt-due"></label>
+              <button class="rbtn" type="submit">Add gate</button>
+            </form>
+          </details>
+        </section>
         <section class="panel" id="github" aria-labelledby="gh-h">
           <div class="panel-head"><div><span class="label">Control / Code</span><h2 id="gh-h">GitHub / Activity.</h2><p class="panel-sub" id="gh-sub">Contributions in the last year</p></div><span class="hint" id="gh-hint"></span></div>
           <div id="gh"><p class="note">Loading GitHub…</p></div>

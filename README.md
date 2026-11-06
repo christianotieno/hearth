@@ -83,6 +83,7 @@ Replies and papers the house is waiting for from other people: the bank's answer
 
 | Card | Source | Setup |
 |---|---|---|
+| Launch | Personal goals, each with a number and a deadline, measured against a steady pace (a goal under 90% of that pace shows as behind), plus go/no-go gates. Log with **+1** or **Log…** here, or `hearth.cli log` | None |
 | Command Centre | A link to the household plan, a Claude doc: priorities, money, jobs, papers | None |
 | GitHub | GitHub API: contribution calendar, streak, open PRs, reviews waiting, top repos and their views | Uses the `gh` login on this Mac, or `HEARTH_GITHUB_TOKEN` |
 | Advent of Code | Stars by day for the latest event, a private leaderboard, stars in every year, countdown to December. Fetched at most every 15 minutes | `HEARTH_AOC_SESSION` (the site's `session` cookie) and `HEARTH_AOC_LEADERBOARD` |

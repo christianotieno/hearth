@@ -18,6 +18,9 @@ uv run python -m hearth.cli waiting
 uv run python -m hearth.cli wait "Reply about the mortgage" --on "Cláudia" --chase 5
 uv run python -m hearth.cli nudged mortgage
 uv run python -m hearth.cli heard mortgage
+uv run python -m hearth.cli launch                      # personal goals and gates (on the mini only)
+uv run python -m hearth.cli log ddia 2 --note "ch 3-4"
+uv run python -m hearth.cli passed "PR application"
 ```
 
 Add `--json` to read commands when you need the full rows. If the CLI can't do something, add a command to `hearth/cli.py` (with a test in `tests/test_cli.py`) rather than writing to the database by hand. Never edit `data/hearth.db` while the service is running.

@@ -11,6 +11,10 @@ just as if someone had tapped the button. Point it elsewhere with HEARTH_URL.
     supply                      what's on the supply run
     buy TEXT [TEXT...]          add to the supply run
     got TEXT [TEXT...]          tick off the supply run
+    waiting                     replies and papers we're waiting on, ones to chase first
+    wait TEXT --on WHO [--chase N]   add something we're waiting for (chase in N days, default 7)
+    nudged TEXT                 you chased it: check again in a week
+    heard TEXT                  it came: take it off the list
 
 Names match case-insensitively, by a unique part of the name ("bed" finds "Change the bedsheets").
 Add --json to any read command for machine-readable output.
@@ -58,6 +62,21 @@ def order_status(r: dict, today: date) -> dict:
 
 
 RANK = {"over": 0, "new": 1, "soon": 2, "ok": 3}
+
+
+def wait_status(w: dict, today: date) -> dict:
+    """Same rules as the page (waitStatus in hearth.js)."""
+    if not w["chase"]:
+        return {"state": "ok", "left": None, "label": "no chase date"}
+    left = (date.fromisoformat(w["chase"]) - today).days
+    label = ("chase now" if left < 0 else "chase today" if left == 0 else "chase tomorrow" if left == 1
+             else f"chase in {left} days")
+    return {"state": "over" if left <= 0 else "soon" if left <= 2 else "ok", "left": left, "label": label}
+
+
+def sorted_waits(waits: list[dict], today: date) -> list[dict]:
+    out = [{**w, "status": wait_status(w, today)} for w in waits]
+    return sorted(out, key=lambda w: ({"over": 0, "soon": 1, "ok": 2}[w["status"]["state"]], w["since"]))
 
 
 def sorted_orders(rhythms: list[dict], today: date) -> list[dict]:
@@ -127,6 +146,24 @@ class Hearth:
     def buy(self, text: str, by: str | None) -> dict:
         return self.call("POST", "/api/items", {"text": text, "by": self.member(self.state()["members"], by)})
 
+    def find_wait(self, text: str) -> dict:
+        waits = [{**w, "label": f"{w['who']}: {w['text']}"} for w in self.state()["waits"]]
+        return find(waits, text, "label", "waiting item")
+
+    def wait(self, text: str, who: str, chase_days: int, by: str | None) -> dict:
+        chase = (self.today + timedelta(days=chase_days)).isoformat() if chase_days > 0 else None
+        return self.call("POST", "/api/waits", {"text": text, "who": who, "since": self.today.isoformat(),
+                                                "chase": chase, "by": self.member(self.state()["members"], by)})
+
+    def nudged(self, text: str) -> dict:
+        w = self.find_wait(text)
+        return self.call("PATCH", f"/api/waits/{w['id']}", {"chase": (self.today + timedelta(days=7)).isoformat()})
+
+    def heard(self, text: str) -> dict:
+        w = self.find_wait(text)
+        self.call("DELETE", f"/api/waits/{w['id']}")
+        return w
+
     def got(self, text: str) -> dict:
         open_items = [i for i in self.state()["items"] if not i["done"]]
         item = find(open_items, text, "text", "supply item")
@@ -151,6 +188,14 @@ def show_events(events: list[dict], today: date) -> list[str]:
     return lines or ["  nothing on"]
 
 
+def show_waits(waits: list[dict], today: date) -> list[str]:
+    lines = []
+    for w in waits:
+        days = (today - date.fromisoformat(w["since"])).days
+        lines.append(f"  {w['status']['label']:<16} {w['who']}: {w['text']} · {days}d")
+    return lines or ["  nothing pending"]
+
+
 def run(h: Hearth, args) -> str:
     today = h.today
     if args.cmd == "brief":
@@ -159,13 +204,16 @@ def run(h: Hearth, args) -> str:
         events = h.events(2)
         orders = [r for r in sorted_orders(st["rhythms"], today) if r["status"]["state"] != "ok"]
         items = [i["text"] for i in st["items"] if not i["done"]]
+        waits = sorted_waits(st.get("waits", []), today)
         if args.json:
-            return json.dumps({"today": today.isoformat(), "events": events, "orders": orders, "supply": items}, indent=2)
+            return json.dumps({"today": today.isoformat(), "events": events, "orders": orders, "supply": items,
+                               "waiting": waits}, indent=2)
         return "\n".join([
             f"{today.strftime('%A %d %B')}, {st['place']}",
             "", "Today and tomorrow", *show_events(events, today),
             "", "Orders due", *show_orders(orders, members),
             "", "Supply run", *([f"  {t}" for t in items] or ["  empty"]),
+            "", "Waiting on", *show_waits(waits, today),
         ])
     if args.cmd == "events":
         events = h.events(args.days)
@@ -179,6 +227,18 @@ def run(h: Hearth, args) -> str:
     if args.cmd == "supply":
         items = [i for i in h.state()["items"] if not i["done"]]
         return json.dumps(items, indent=2) if args.json else "\n".join(f"  {i['text']}" for i in items) or "  empty"
+    if args.cmd == "waiting":
+        waits = sorted_waits(h.state()["waits"], today)
+        return json.dumps(waits, indent=2) if args.json else "\n".join(show_waits(waits, today))
+    if args.cmd == "wait":
+        w = h.wait(" ".join(args.text), args.on, args.chase, args.by)
+        return f"Waiting on {w['who']}: {w['text']}" + (f" (chase {w['chase']})" if w["chase"] else "")
+    if args.cmd == "nudged":
+        w = h.nudged(" ".join(args.text))
+        return f"Nudged {w['who']}: checking again {w['chase']}"
+    if args.cmd == "heard":
+        w = h.heard(" ".join(args.text))
+        return f"Heard back: {w['who']}: {w['text']}"
     if args.cmd == "done":
         r = h.done(" ".join(args.name), args.by)
         return f"Done: {r['name']} (next in {r['every']} days)"
@@ -195,7 +255,7 @@ def run(h: Hearth, args) -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="hearth", description="Hearth from the terminal.")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("brief", "orders", "supply"):
+    for name in ("brief", "orders", "supply", "waiting"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     ev = sub.add_parser("events")
     ev.add_argument("--days", type=int, default=7)
@@ -211,6 +271,13 @@ def parser() -> argparse.ArgumentParser:
     buy.add_argument("text", nargs="+")
     buy.add_argument("--by")
     sub.add_parser("got").add_argument("text", nargs="+")
+    wait = sub.add_parser("wait")
+    wait.add_argument("text", nargs="+")
+    wait.add_argument("--on", required=True, help="who it's with")
+    wait.add_argument("--chase", type=int, default=7, help="days until you'd chase them (0 = no date)")
+    wait.add_argument("--by")
+    sub.add_parser("nudged").add_argument("text", nargs="+")
+    sub.add_parser("heard").add_argument("text", nargs="+")
     return p
 
 

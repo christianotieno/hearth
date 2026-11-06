@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const DAY = 864e5;
 const PALETTE = ["#e2773d", "#5fa8d3", "#9b8cf2", "#6fbf73", "#e9a83a", "#e86a9a"];
-const state = { events: null, calendar: null, places: null, trips: null, route: null, weather: null, checks: [], openChecks: new Set(), expanded: new Set(), members: [], rhythms: null, list: null, me: null, filter: "all" };
+const state = { events: null, calendar: null, places: null, trips: null, route: null, weather: null, checks: [], openChecks: new Set(), expanded: new Set(), members: [], rhythms: null, list: null, waits: null, me: null, filter: "all" };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sod = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
@@ -58,14 +58,14 @@ async function loadState() {
     const s = await api("GET", "/api/state");
     if (s.place) city = s.place;
     $("#nav-control").hidden = !s.local;  // the personal page only opens on the Mac Hearth runs on
-    state.members = s.members; state.rhythms = s.rhythms; state.list = s.items; state.checks = s.checks || [];
+    state.members = s.members; state.rhythms = s.rhythms; state.list = s.items; state.waits = s.waits || []; state.checks = s.checks || [];
     if (state.me && !member(state.me)) setMe(null);
     renderAll();
   } catch {
     toast("Can't reach Hearth. Check the Mac mini is on.");
   }
 }
-function renderAll() { renderPeople(); renderOwnerSelect(); renderRhythms(); renderList(); renderWeek(); renderHeader(); }
+function renderAll() { renderPeople(); renderOwnerSelect(); renderRhythms(); renderList(); renderWaits(); renderWeek(); renderHeader(); }
 
 /* Live updates: any change from any device triggers a reload. */
 function connectStream() {
@@ -172,6 +172,14 @@ function renderHeader() {
     $("#t-sup-s").innerHTML = open.length ? `Latest <b>${esc(open[open.length - 1].text)}</b>` : "Nothing to pick up";
     $("#nav-supply").textContent = open.length || "";
     if (open.length) bits.push(`${plural(open.length, "item")} on the supply run`);
+  }
+  if (state.waits) {
+    const chase = state.waits.filter(w => waitStatus(w).state === "over").length;
+    $("#nav-waiting").textContent = state.waits.length || "";
+    $("#nav-waiting").className = `count ${chase ? "hot" : ""}`;
+    const replies = n => `${n} ${n === 1 ? "reply" : "replies"}`;
+    if (chase) bits.push(`<span class="hot">${replies(chase)} to chase</span>`);
+    else if (state.waits.length) bits.push(`waiting on ${replies(state.waits.length)}`);
   }
   const name = member(state.me)?.name;
   const lead = `${hello}${name ? `, ${esc(name)}` : ""}.`;
@@ -871,12 +879,67 @@ $("#clear-done").addEventListener("click", async () => {
   try { const r = await api("POST", "/api/items/clear-done"); toast(`Cleared ${plural(r.cleared, "item")}`); } catch { fail(); }
 });
 
+/* ---------- Waiting on ---------- */
+const shortDay = d => d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+function waitStatus(w) {
+  if (!w.chase) return { state: "ok", label: "No chase date" };
+  const left = dayDiff(new Date(), parseDay(w.chase));
+  if (left < 0) return { state: "over", label: "Chase now" };
+  if (left === 0) return { state: "over", label: "Chase today" };
+  if (left <= 2) return { state: "soon", label: left === 1 ? "Chase tomorrow" : `Chase in ${left} days` };
+  return { state: "ok", label: `Chase ${shortDay(parseDay(w.chase))}` };
+}
+function renderWaits() {
+  const ul = $("#waits");
+  if (!state.waits) return;
+  if (!state.waits.length) { ul.innerHTML = `<li class="note">Nothing pending. Add a reply or a document you're waiting for, and when to chase it.</li>`; return; }
+  const order = { over: 0, soon: 1, ok: 2 };
+  ul.innerHTML = state.waits.map(w => ({ w, st: waitStatus(w) }))
+    .sort((a, b) => order[a.st.state] - order[b.st.state] || a.w.since.localeCompare(b.w.since)).map(({ w, st }) => {
+    const days = dayDiff(parseDay(w.since), new Date());
+    const ago = days <= 0 ? "since today" : `since ${shortDay(parseDay(w.since))} · ${plural(days, "day")}`;
+    return `
+    <li class="r" data-state="${st.state}" data-id="${esc(w.id)}">
+      <div><div class="r-head">${w.by && member(w.by) ? chip(w.by) : ""}<span class="r-name">${esc(w.who)}</span></div><div class="r-meta"><span class="w-text">${esc(w.text)}</span> · ${ago}</div></div>
+      <div class="r-actions">
+        <span class="pill">${esc(st.label)}</span>
+        <button class="rbtn" type="button" data-act="nudged" title="You chased them: check again in a week">Nudged</button>
+        <button class="rbtn primary" type="button" data-act="heard">Heard back</button>
+      </div>
+    </li>`;
+  }).join("");
+}
+$("#waits").addEventListener("click", async e => {
+  const btn = e.target.closest("button"); if (!btn) return;
+  const id = btn.closest(".r").dataset.id;
+  const w = state.waits.find(x => x.id === id); if (!w) return;
+  if (btn.dataset.act === "nudged") {
+    const prev = { chase: w.chase };
+    try {
+      await api("PATCH", `/api/waits/${id}`, { chase: isoDay(new Date(Date.now() + 7 * DAY)) });
+      toast(`Nudged ${w.who}. Checking again in a week`, () => api("PATCH", `/api/waits/${id}`, prev).catch(fail));
+    } catch { fail(); }
+  } else if (btn.dataset.act === "heard") {
+    try {
+      await api("DELETE", `/api/waits/${id}`);
+      toast(`Heard back from ${w.who}`, () => api("POST", "/api/waits", w).catch(fail));
+    } catch { fail(); }
+  }
+});
+$("#wa-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("#wa-text").value.trim(), who = $("#wa-who").value.trim(); if (!text || !who) return;
+  const days = parseInt($("#wa-chase").value, 10);
+  const chase = days > 0 ? isoDay(new Date(Date.now() + Math.min(90, days) * DAY)) : null;
+  try { await api("POST", "/api/waits", { text, who, chase, by: state.me }); $("#wa-text").value = ""; $("#wa-who").value = ""; } catch { fail(); }
+});
+
 /* ---------- Navigation ---------- */
 const navLinks = [...document.querySelectorAll("nav a")];
 function markNav() {
   let on = "top";
-  for (const id of ["supply", "orders", "map", "ops"]) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.35) { on = id; break; } }
-  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = "supply";
+  for (const id of ["waiting", "supply", "orders", "map", "ops"]) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.35) { on = id; break; } }
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = "waiting";
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }
 addEventListener("scroll", markNav, { passive: true });
@@ -924,6 +987,8 @@ function finderEntries(q) {
   }
   if (state.list) for (const i of state.list)
     out.push({ kind: "Supply", text: i.text, sub: i.done ? "Checked" : "On the run", run: () => goTo(`#list .item[data-id="${CSS.escape(i.id)}"]`) });
+  if (state.waits) for (const w of state.waits)
+    out.push({ kind: "Waiting", text: `${w.who}: ${w.text}`, sub: waitStatus(w).label, run: () => goTo(`#waits .r[data-id="${CSS.escape(w.id)}"]`) });
   if (state.events) state.events.forEach((e, n) => {
     if (e.end <= now) return;
     const day = dayDiff(now, e.start) <= 0 ? "Today" : dayDiff(now, e.start) === 1 ? "Tomorrow" : e.start.toLocaleDateString([], { weekday: "long" });
@@ -932,10 +997,11 @@ function finderEntries(q) {
   const acts = [
     ["Add order", () => goToForm("orders", "rh-name")],
     ["Add supply", () => goToForm("supply", "li-text")],
+    ["Add something we're waiting for", () => goToForm("waiting", "wa-text")],
     ["Switch person", openPeople],
     [state.filter === "mine" ? "Show all orders" : "Show my orders", () => setFilter(state.filter === "mine" ? "all" : "mine")],
     ["Refresh calendar", () => { loadCalendar(true); toast("Refreshing calendar…"); }],
-    ["Ops schedule", () => goTo("#ops")], ["Ops map", () => goTo("#map")], ["Standing orders", () => goTo("#orders")], ["Supply run", () => goTo("#supply")],
+    ["Ops schedule", () => goTo("#ops")], ["Ops map", () => goTo("#map")], ["Standing orders", () => goTo("#orders")], ["Supply run", () => goTo("#supply")], ["Waiting on", () => goTo("#waiting")],
   ];
   if (state.list?.some(i => i.done)) acts.push(["Clear checked supplies", () => $("#clear-done").click()]);
   for (const [text, run] of acts) out.push({ kind: "Action", text, sub: "", run });

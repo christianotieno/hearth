@@ -184,6 +184,12 @@ form.add input { background: rgb(0 0 0 / .3); border: 1px solid var(--line-stron
 form.add input::placeholder { color: var(--faint); }
 form.add input:focus { outline: none; border-color: var(--copper); }
 form.add input[type="text"] { flex: 1 1 160px; }
+form.add #wa-who { flex: 1 1 110px; }
+.waits .w-text { color: var(--dim); }
+@media (max-width: 640px) {
+  .waits .r { grid-template-columns: minmax(0, 1fr); }
+  .waits .r-actions { grid-row: auto; flex-wrap: wrap; }
+}
 form.add input[type="number"] { width: 64px; font-family: var(--num); }
 form.add label { font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 form.add .rbtn { background: var(--card-hi); }

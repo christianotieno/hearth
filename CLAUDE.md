@@ -1,6 +1,6 @@
 # Hearth
 
-The household's control room, running on the Mac mini at home in Porto. It shows the calendar, standing orders (chores that repeat every N days) and the supply run. Stack: FastAPI and SQLite (`data/hearth.db`), plain JS in `hearth/static/`. See README.md for setup.
+The household's control room, running on the Mac mini at home in Porto. It shows the calendar, standing orders (chores that repeat every N days), the supply run and what the house is waiting on from other people. Stack: FastAPI and SQLite (`data/hearth.db`), plain JS in `hearth/static/`. See README.md for setup.
 
 ## Working with the household's data
 
@@ -14,6 +14,10 @@ uv run python -m hearth.cli done bins --by Christian
 uv run python -m hearth.cli order "Water the plants" --every 3
 uv run python -m hearth.cli buy Milk "Olive oil"
 uv run python -m hearth.cli got milk
+uv run python -m hearth.cli waiting
+uv run python -m hearth.cli wait "Reply about the mortgage" --on "Cláudia" --chase 5
+uv run python -m hearth.cli nudged mortgage
+uv run python -m hearth.cli heard mortgage
 ```
 
 Add `--json` to read commands when you need the full rows. If the CLI can't do something, add a command to `hearth/cli.py` (with a test in `tests/test_cli.py`) rather than writing to the database by hand. Never edit `data/hearth.db` while the service is running.

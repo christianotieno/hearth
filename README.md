@@ -73,6 +73,10 @@ Each upcoming event shows the forecast under its time: conditions, temperature, 
 
 Every event has **+ Checklist** for things to bring or do: the referral letter, the laptop charger. A repeating event keeps one list for every repeat, and ticks start fresh each time. Ticks show who did them, and the "Next up" card counts what's left.
 
+## Waiting on
+
+Replies and papers the house is waiting for from other people: the bank's answer, a document from an embassy. Each one says who it's with, how long it has been, and when to chase. When that day comes it turns red and the overview counts it. **Nudged** means you chased them and moves the date a week on; **Heard back** takes it off the list (with Undo). From the terminal: `hearth.cli waiting`, `wait`, `nudged` and `heard`.
+
 ## Personal control room
 
 `http://localhost:8787/control`, opened on the Mac mini itself, shows GitHub, messages and social accounts. Hearth refuses the page and its data from every other device, phones and Tailscale included, with a plain 404. On the Mac mini, the sidebar of the main page links to it.

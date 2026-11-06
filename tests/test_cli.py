@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from hearth.app import create_app
 from hearth.calendar import CalendarFeed
-from hearth.cli import Hearth, Oops, events_between, find, order_status, parser, run
+from hearth.cli import Hearth, Oops, events_between, find, order_status, parser, run, wait_status
 from hearth.config import Settings
 from hearth.db import Store
 
@@ -72,3 +72,22 @@ def test_supply_run(h):
     cli(h, "got", "milk")
     assert cli(h, "supply") == "  Orange juice"
     assert "Supply run\n  Orange juice" in cli(h, "brief")
+
+
+def test_wait_status_matches_the_page():
+    assert wait_status({"chase": None}, TODAY)["label"] == "no chase date"
+    assert wait_status({"chase": "2026-11-01"}, TODAY) == {"state": "over", "left": -1, "label": "chase now"}
+    assert wait_status({"chase": "2026-11-02"}, TODAY)["state"] == "over"
+    assert wait_status({"chase": "2026-11-04"}, TODAY)["state"] == "soon"
+    assert wait_status({"chase": "2026-11-09"}, TODAY) == {"state": "ok", "left": 7, "label": "chase in 7 days"}
+
+
+def test_waiting_on_lifecycle(h):
+    assert "Waiting on Cláudia: Reply about the mortgage (chase 2026-11-09)" == cli(h, "wait", "Reply", "about", "the", "mortgage", "--on", "Cláudia")
+    cli(h, "wait", "Legalised police certificate", "--on", "Embassy in Nairobi", "--chase", "0")
+    assert cli(h, "waiting") == ("  chase in 7 days  Cláudia: Reply about the mortgage · 0d\n"
+                                 "  no chase date    Embassy in Nairobi: Legalised police certificate · 0d")
+    assert "Nudged Cláudia: checking again 2026-11-09" == cli(h, "nudged", "mortgage")
+    assert "Waiting on\n  chase in 7 days" in cli(h, "brief")
+    assert cli(h, "heard", "embassy").startswith("Heard back: Embassy in Nairobi")
+    assert [w["who"] for w in h.state()["waits"]] == ["Cláudia"]

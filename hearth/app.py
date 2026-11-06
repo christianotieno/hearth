@@ -96,6 +96,23 @@ class ItemPatch(BaseModel):
     done: bool | None = None
 
 
+class WaitIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)  # set when restoring after undo
+    text: str = Field(min_length=1, max_length=100)
+    who: str = Field(min_length=1, max_length=60)
+    since: str | None = Field(default=None, pattern=DATE)  # default: today
+    chase: str | None = Field(default=None, pattern=DATE)
+    by: str | None = None
+    at: int | None = None
+
+
+class WaitPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=100)
+    who: str | None = Field(default=None, min_length=1, max_length=60)
+    since: str | None = Field(default=None, pattern=DATE)
+    chase: str | None = Field(default=None, pattern=DATE)
+
+
 class CheckIn(BaseModel):
     id: str | None = Field(default=None, max_length=40)  # set when restoring after undo
     uid: str = Field(min_length=1, max_length=300)
@@ -231,6 +248,19 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     @app.delete("/api/items/{row_id}")
     def delete_item(row_id: str):
         return remove("items", row_id)
+
+    @app.post("/api/waits", status_code=201)
+    def add_wait(body: WaitIn):
+        since = body.since or datetime.now(settings.tz).date().isoformat()
+        return changed(store.add_wait(body.text.strip(), body.who.strip(), since, body.chase, body.by, body.id, body.at))
+
+    @app.patch("/api/waits/{row_id}")
+    def edit_wait(row_id: str, body: WaitPatch):
+        return patch("waits", row_id, body)
+
+    @app.delete("/api/waits/{row_id}")
+    def delete_wait(row_id: str):
+        return remove("waits", row_id)
 
     @app.post("/api/checks", status_code=201)
     def add_check(body: CheckIn):

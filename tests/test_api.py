@@ -43,6 +43,27 @@ def test_restore_rhythm_keeps_id(client):
     assert back["id"] == r["id"] and back["last"] == "2026-10-20"
 
 
+def test_waits_lifecycle(client):
+    me = client.post("/api/members", json={"name": "Christian"}).json()
+    w = client.post("/api/waits", json={"text": "Reply about the mortgage", "who": "Cláudia",
+                                        "chase": "2026-11-13", "by": me["id"]}).json()
+    assert w["since"] and w["chase"] == "2026-11-13" and w["by"] == me["id"]
+
+    nudged = client.patch(f"/api/waits/{w['id']}", json={"chase": "2026-11-20"}).json()
+    assert nudged["chase"] == "2026-11-20" and nudged["who"] == "Cláudia"
+    assert client.post("/api/waits", json={"text": "x", "who": "y", "chase": "13/11"}).status_code == 422
+
+    # Heard back, then undo: the row comes back with its id.
+    client.delete(f"/api/waits/{w['id']}")
+    assert client.get("/api/state").json()["waits"] == []
+    back = client.post("/api/waits", json={**w, "chase": "2026-11-20"}).json()
+    assert back["id"] == w["id"] and back["since"] == w["since"]
+
+    # Removing a person keeps what they added.
+    client.delete(f"/api/members/{me['id']}")
+    assert client.get("/api/state").json()["waits"][0]["by"] is None
+
+
 def test_items_and_clear_done(client):
     a = client.post("/api/items", json={"text": "Milk"}).json()
     client.post("/api/items", json={"text": "Bin bags"})

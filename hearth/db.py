@@ -1,4 +1,4 @@
-"""SQLite storage for household members, standing orders (rhythms), the supply list, event checklists, found places and venues."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, event checklists, found places and venues."""
 
 import json
 import secrets
@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS items (
     done INTEGER NOT NULL DEFAULT 0,
     at   INTEGER NOT NULL,      -- ms since epoch, list order
     by   TEXT                   -- member id who added it
+);
+CREATE TABLE IF NOT EXISTS waits (
+    id    TEXT PRIMARY KEY,
+    text  TEXT NOT NULL,        -- what we're waiting for
+    who   TEXT NOT NULL,        -- who it's with: a person, a bank, an office
+    since TEXT NOT NULL,        -- YYYY-MM-DD the ball went to them
+    chase TEXT,                 -- YYYY-MM-DD to nudge them if nothing has come; NULL = no date
+    at    INTEGER NOT NULL,     -- ms since epoch
+    by    TEXT                  -- member id who added it
 );
 CREATE TABLE IF NOT EXISTS checks (
     id   TEXT PRIMARY KEY,
@@ -84,6 +93,7 @@ TABLES = {
     "rhythms": ("name", "every", "last", "owner", "last_by"),
     "items": ("text", "done", "by"),
     "checks": ("text",),
+    "waits": ("text", "who", "since", "chase"),
 }
 
 
@@ -127,6 +137,7 @@ class Store:
             "members": self._rows("SELECT * FROM members ORDER BY created"),
             "rhythms": self._rows("SELECT * FROM rhythms ORDER BY created"),
             "items": items,
+            "waits": self._rows("SELECT * FROM waits ORDER BY since, at"),
             "checks": checks,
         }
 
@@ -152,6 +163,14 @@ class Store:
                  row_id: str | None = None) -> dict:
         row = {"id": row_id or new_id(), "text": text, "done": done, "at": at or now_ms(), "by": by}
         self._write("INSERT OR REPLACE INTO items (id, text, done, at, by) VALUES (:id, :text, :done, :at, :by)", row)
+        return row
+
+    def add_wait(self, text: str, who: str, since: str, chase: str | None = None, by: str | None = None,
+                 row_id: str | None = None, at: int | None = None) -> dict:
+        row = {"id": row_id or new_id(), "text": text, "who": who, "since": since, "chase": chase,
+               "at": at or now_ms(), "by": by}
+        self._write("INSERT OR REPLACE INTO waits (id, text, who, since, chase, at, by) "
+                    "VALUES (:id, :text, :who, :since, :chase, :at, :by)", row)
         return row
 
     def add_check(self, uid: str, text: str, row_id: str | None = None, at: int | None = None) -> dict:
@@ -182,6 +201,7 @@ class Store:
             self._write("UPDATE rhythms SET owner = NULL WHERE owner = ?", (row_id,))
             self._write("UPDATE rhythms SET last_by = NULL WHERE last_by = ?", (row_id,))
             self._write("UPDATE items SET by = NULL WHERE by = ?", (row_id,))
+            self._write("UPDATE waits SET by = NULL WHERE by = ?", (row_id,))
             self._write("UPDATE checks_done SET by = NULL WHERE by = ?", (row_id,))
         if table == "checks":
             self._write("DELETE FROM checks_done WHERE check_id = ?", (row_id,))

@@ -105,6 +105,8 @@ def test_children(h):
     cli(h, "first", "First chuckle", "--day", "2026-11-01")
     assert cli(h, "seen", "chuckles", "--was", "chuckle") == "Gabriel: Chuckles when you try to make him laugh (2026-11-01)"
     assert [f["code"] for f in h.kid(None)["firsts"] if f["day"] == "2026-11-01"] == ["4m-chuckles-when-you-try-to-make-him-laugh"]
+    cli(h, "first", "Smiles back at us", "--day", "2026-11-02")
+    assert cli(h, "forget", "smiles back") == "Gabriel: removed Smiles back at us (2026-11-02)"
     prep = cli(h, "prep")
     assert "  How much tummy time?" in prep and "  2026-10-20  Holds head up when on tummy" in prep
     out = cli(h, "kids")

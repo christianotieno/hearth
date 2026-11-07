@@ -28,6 +28,7 @@ just as if someone had tapped the button. Point it elsewhere with HEARTH_URL.
     first TEXT [--day D] [--kid K]   log a first ("First smile")
     seen MILESTONE [--day D] [--kid K] [--was FIRST]   tick a milestone on the checklist ("head up");
                                 --was turns a first already logged into that milestone, keeping its day
+    forget FIRST [--kid K]      remove a first (or untick a milestone) logged by mistake
     ask QUESTION [--kid K]      a question to bring to the next check-up
     prep [--kid K]              what to bring to the next check-up
 
@@ -241,6 +242,12 @@ class Hearth:
             return k, self.call("PATCH", f"/api/firsts/{f['id']}", {"code": m["code"], **({"day": day} if day else {})})
         return k, self.call("POST", f"/api/kids/{k['id']}/firsts", {"code": m["code"], "day": day})
 
+    def forget(self, kid: str | None, text: str) -> tuple[dict, dict]:
+        k = self.kid(kid)
+        f = find(k["firsts"], text, "text", "first")
+        self.call("DELETE", f"/api/firsts/{f['id']}")
+        return k, f
+
     def ask(self, kid: str | None, text: str) -> tuple[dict, dict]:
         k = self.kid(kid)
         return k, self.call("POST", f"/api/kids/{k['id']}/questions", {"text": text})
@@ -431,6 +438,9 @@ def run(h: Hearth, args) -> str:
     if args.cmd == "seen":
         k, f = h.seen(args.kid, " ".join(args.text), args.day, args.was)
         return f"{k['name']}: {f['text']} ({f['day']})"
+    if args.cmd == "forget":
+        k, f = h.forget(args.kid, " ".join(args.text))
+        return f"{k['name']}: removed {f['text']} ({f['day']})"
     if args.cmd == "ask":
         k, q = h.ask(args.kid, " ".join(args.text))
         return f"For {k['name']}'s next check-up: {q['text']}"
@@ -516,6 +526,9 @@ def parser() -> argparse.ArgumentParser:
     seen.add_argument("--day", help="YYYY-MM-DD (default today)")
     seen.add_argument("--kid")
     seen.add_argument("--was", help="a first already logged that is this milestone")
+    forget = sub.add_parser("forget")
+    forget.add_argument("text", nargs="+")
+    forget.add_argument("--kid")
     ask = sub.add_parser("ask")
     ask.add_argument("text", nargs="+")
     ask.add_argument("--kid")

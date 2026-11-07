@@ -1,6 +1,6 @@
 # Hearth
 
-The household's control room, running on the Mac mini at home in Porto. It shows the calendar, standing orders (chores that repeat every N days), the supply run and what the house is waiting on from other people. Stack: FastAPI and SQLite (`data/hearth.db`), plain JS in `hearth/static/`. See README.md for setup.
+The household's control room, running on the Mac mini at home in Porto. It shows the calendar, standing orders (chores that repeat every N days), the supply run, what the house is waiting on from other people, and the children's growth, check-ups and firsts. Stack: FastAPI and SQLite (`data/hearth.db`), plain JS in `hearth/static/`. See README.md for setup.
 
 ## Working with the household's data
 
@@ -18,6 +18,13 @@ uv run python -m hearth.cli waiting
 uv run python -m hearth.cli wait "Reply about the mortgage" --on "Cláudia" --chase 5
 uv run python -m hearth.cli nudged mortgage
 uv run python -m hearth.cli heard mortgage
+uv run python -m hearth.cli kids                        # growth percentiles, check-ups and vaccines, firsts
+uv run python -m hearth.cli measure --weight 5.8 --length 58.5 --head 39.6 --day 2026-11-06
+uv run python -m hearth.cli had "2-month vaccines" --day 2026-11-05
+uv run python -m hearth.cli seen "head up" --day 2026-10-20   # tick a milestone on the checklist
+uv run python -m hearth.cli ask "How much tummy time is enough?"
+uv run python -m hearth.cli prep                        # what to bring to the next check-up
+uv run python -m hearth.cli first "First bath"          # a first that's on no checklist
 uv run python -m hearth.cli launch                      # personal goals and gates (on the mini only)
 uv run python -m hearth.cli log ddia 2 --note "ch 3-4"
 uv run python -m hearth.cli passed "PR application"

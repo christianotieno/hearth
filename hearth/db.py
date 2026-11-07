@@ -1,4 +1,4 @@
-"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, event checklists, found places and venues."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, the children's growth and care, event checklists, found places and venues."""
 
 import json
 import secrets
@@ -63,6 +63,47 @@ CREATE TABLE IF NOT EXISTS gates (
     done TEXT,                  -- YYYY-MM-DD it passed; NULL = not yet
     at   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kids (
+    id    TEXT PRIMARY KEY,
+    name  TEXT NOT NULL,
+    born  TEXT NOT NULL,        -- YYYY-MM-DD
+    sex   TEXT NOT NULL CHECK (sex IN ('boy', 'girl')),  -- picks the WHO growth curves
+    at    INTEGER NOT NULL      -- ms since epoch the child was added to Hearth
+);
+CREATE TABLE IF NOT EXISTS growth (
+    id     TEXT PRIMARY KEY,
+    kid    TEXT NOT NULL,       -- kids.id
+    day    TEXT NOT NULL,       -- YYYY-MM-DD measured
+    weight REAL,                -- kg; NULL = not measured that day
+    length REAL,                -- cm, lying down (standing height from 2 years)
+    head   REAL,                -- cm, head circumference
+    note   TEXT NOT NULL DEFAULT '',
+    at     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS care (
+    id    TEXT PRIMARY KEY,
+    kid   TEXT NOT NULL,        -- kids.id
+    code  TEXT,                 -- a check-up or vaccine in kids.SCHEDULE; NULL = something extra
+    name  TEXT NOT NULL DEFAULT '',  -- for extras: 'Flu vaccine', 'RSV antibody'
+    day   TEXT,                 -- YYYY-MM-DD it was done; NULL = done, date not noted
+    at    INTEGER NOT NULL,
+    UNIQUE (kid, code)
+);
+CREATE TABLE IF NOT EXISTS firsts (
+    id    TEXT PRIMARY KEY,
+    kid   TEXT NOT NULL,        -- kids.id
+    day   TEXT NOT NULL,        -- YYYY-MM-DD
+    text  TEXT NOT NULL,        -- 'First smile', 'Rolled over'
+    code  TEXT,                 -- a milestone in milestones.ALL; NULL = the household's own first
+    at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS questions (
+    id    TEXT PRIMARY KEY,
+    kid   TEXT NOT NULL,        -- kids.id
+    text  TEXT NOT NULL,        -- something to ask at the next check-up
+    asked TEXT,                 -- YYYY-MM-DD it was asked; NULL = still to ask
+    at    INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS checks (
     id   TEXT PRIMARY KEY,
     uid  TEXT NOT NULL,         -- calendar event UID: a repeating event keeps one list
@@ -120,6 +161,9 @@ TABLES = {
     "waits": ("text", "who", "since", "chase"),
     "goals": ("name", "unit", "target", "start", "due"),
     "gates": ("name", "due", "done"),
+    "kids": ("name", "born", "sex"),
+    "firsts": ("day", "text", "code"),
+    "questions": ("text", "asked"),
 }
 
 
@@ -139,7 +183,15 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._lock = threading.Lock()
+
+    def _migrate(self) -> None:
+        """Columns added after a table first shipped."""
+        have = {r[1] for r in self._conn.execute("PRAGMA table_info(firsts)")}
+        if "code" not in have:
+            self._conn.execute("ALTER TABLE firsts ADD COLUMN code TEXT")
+        self._conn.commit()
 
     def _rows(self, sql: str, args=()) -> list[dict]:
         with self._lock:
@@ -235,6 +287,51 @@ class Store:
         self._write("INSERT OR REPLACE INTO gates (id, name, due, done, at) VALUES (:id, :name, :due, :done, :at)", row)
         return row
 
+    # ---------- Children: growth, check-ups and vaccines, firsts (shared with the household) ----------
+
+    def kids(self) -> list[dict]:
+        return self._rows("SELECT * FROM kids ORDER BY born, at")
+
+    def add_kid(self, name: str, born: str, sex: str) -> dict:
+        row = {"id": new_id(), "name": name, "born": born, "sex": sex, "at": now_ms()}
+        self._write("INSERT INTO kids (id, name, born, sex, at) VALUES (:id, :name, :born, :sex, :at)", row)
+        return row
+
+    def kid_rows(self, table: str, kid: str) -> list[dict]:
+        return self._rows(f"SELECT * FROM {table} WHERE kid = ? ORDER BY at", (kid,))
+
+    def add_growth(self, kid: str, day: str, weight: float | None, length: float | None, head: float | None,
+                   note: str = "", row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "kid": kid, "day": day, "weight": weight, "length": length, "head": head,
+               "note": note, "at": now_ms()}
+        self._write("INSERT OR REPLACE INTO growth (id, kid, day, weight, length, head, note, at) "
+                    "VALUES (:id, :kid, :day, :weight, :length, :head, :note, :at)", row)
+        return row
+
+    def set_care(self, kid: str, code: str | None, day: str | None, name: str = "") -> dict:
+        """Marks a scheduled check-up or vaccine done (again, if it was: the new date wins), or adds an extra."""
+        row = {"id": new_id(), "kid": kid, "code": code, "name": name, "day": day, "at": now_ms()}
+        self._write("INSERT INTO care (id, kid, code, name, day, at) VALUES (:id, :kid, :code, :name, :day, :at) "
+                    "ON CONFLICT (kid, code) DO UPDATE SET day = excluded.day", row)
+        if code:
+            return self._rows("SELECT * FROM care WHERE kid = ? AND code = ?", (kid, code))[0]
+        return row
+
+    def add_first(self, kid: str, day: str, text: str, code: str | None = None, row_id: str | None = None) -> dict:
+        """Logs a first. A milestone is logged once: logging it again moves its day."""
+        if code:
+            old = self._rows("SELECT * FROM firsts WHERE kid = ? AND code = ?", (kid, code))
+            if old:
+                return self.update("firsts", old[0]["id"], {"day": day})
+        row = {"id": row_id or new_id(), "kid": kid, "day": day, "text": text, "code": code, "at": now_ms()}
+        self._write("INSERT OR REPLACE INTO firsts (id, kid, day, text, code, at) VALUES (:id, :kid, :day, :text, :code, :at)", row)
+        return row
+
+    def add_question(self, kid: str, text: str, row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "kid": kid, "text": text, "asked": None, "at": now_ms()}
+        self._write("INSERT OR REPLACE INTO questions (id, kid, text, asked, at) VALUES (:id, :kid, :text, :asked, :at)", row)
+        return row
+
     def add_check(self, uid: str, text: str, row_id: str | None = None, at: int | None = None) -> dict:
         row = {"id": row_id or new_id(), "uid": uid, "text": text, "at": at or now_ms()}
         self._write("INSERT OR REPLACE INTO checks (id, uid, text, at) VALUES (:id, :uid, :text, :at)", row)
@@ -269,6 +366,9 @@ class Store:
             self._write("DELETE FROM checks_done WHERE check_id = ?", (row_id,))
         if table == "goals":
             self._write("DELETE FROM goal_log WHERE goal = ?", (row_id,))
+        if table == "kids":
+            for child in ("growth", "care", "firsts", "questions"):
+                self._write(f"DELETE FROM {child} WHERE kid = ?", (row_id,))
         return self._write(f"DELETE FROM {table} WHERE id = ?", (row_id,)) > 0
 
     def clear_done_items(self) -> int:

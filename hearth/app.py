@@ -15,7 +15,7 @@ from urllib.parse import quote
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import launch
+from . import kids, launch, milestones
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
 from .control import ControlRoom
@@ -166,6 +166,59 @@ class TickIn(BaseModel):
     by: str | None = None
 
 
+class KidIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    born: str = Field(pattern=DATE)
+    sex: Literal["boy", "girl"]
+
+
+class KidPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=40)
+    born: str | None = Field(default=None, pattern=DATE)
+    sex: Literal["boy", "girl"] | None = None
+
+
+class GrowthIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)  # set when restoring after undo
+    day: str | None = Field(default=None, pattern=DATE)  # default: today
+    weight: float | None = Field(default=None, ge=0.5, le=40)    # kg
+    length: float | None = Field(default=None, ge=30, le=130)    # cm
+    head: float | None = Field(default=None, ge=20, le=60)       # cm
+    note: str = Field(default="", max_length=120)
+
+
+class CareIn(BaseModel):
+    day: str | None = Field(default=None, pattern=DATE)  # left out: today; null: done, date not noted
+
+
+class ExtraIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    day: str | None = Field(default=None, pattern=DATE)
+
+
+class FirstIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)
+    text: str = Field(default="", max_length=80)  # may be left out for a milestone
+    code: str | None = Field(default=None, max_length=80)  # a milestone from the checklists
+    day: str | None = Field(default=None, pattern=DATE)
+
+
+class FirstPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=80)
+    day: str | None = Field(default=None, pattern=DATE)
+    code: str | None = Field(default=None, max_length=80)  # link a first to a milestone on the checklist
+
+
+class QuestionIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)
+    text: str = Field(min_length=1, max_length=200)
+
+
+class QuestionPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=200)
+    asked: str | None = Field(default=None, pattern=DATE)  # null: not asked yet
+
+
 class VenueIn(BaseModel):
     uid: str = Field(min_length=1, max_length=300)
     name: str = Field(min_length=1, max_length=120)
@@ -232,6 +285,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     def changed(result, kind="state"):
         hub.publish(kind)
         return result
+
+    def must(row, what: str):
+        if row is None:
+            raise HTTPException(404, f"No such {what}")
+        return row
 
     def patch(table: str, row_id: str, body: BaseModel):
         # exclude_unset keeps explicit nulls (e.g. owner -> anyone) but skips fields not sent
@@ -331,6 +389,129 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             cal = {**cal, "events": [{**e, "where": venue_label(venues[e["uid"]]), "venue": True}
                                      if e.get("uid") in venues else e for e in cal["events"]]}
         return cal
+
+    # ---------- Children: growth, check-ups and vaccines, firsts. Shared with everyone at home. ----------
+
+    def kid(row_id: str) -> dict:
+        row = store.get("kids", row_id)
+        if row is None:
+            raise HTTPException(404, "No such child")
+        return row
+
+    def kid_day(k: dict, day: str | None) -> str:
+        day = day or datetime.now(settings.tz).date().isoformat()
+        if day < k["born"]:
+            raise HTTPException(422, f"That's before {k['name']} was born")
+        if day > datetime.now(settings.tz).date().isoformat():
+            raise HTTPException(422, "That date hasn't happened yet")
+        return day
+
+    @app.get("/api/kids")
+    def all_kids():
+        today = datetime.now(settings.tz).date()
+        return {"today": today.isoformat(), "kids": [
+            kids.snapshot(k, *(store.kid_rows(t, k["id"]) for t in ("growth", "care", "firsts", "questions")), today)
+            for k in store.kids()]}
+
+    @app.post("/api/kids", status_code=201)
+    def add_kid(body: KidIn):
+        return changed(store.add_kid(body.name.strip(), body.born, body.sex), "kids")
+
+    @app.patch("/api/kids/{row_id}")
+    def edit_kid(row_id: str, body: KidPatch):
+        kid(row_id)
+        return changed(store.update("kids", row_id, body.model_dump(exclude_unset=True, exclude_none=True)), "kids")
+
+    @app.post("/api/kids/{row_id}/growth", status_code=201)
+    def add_growth(row_id: str, body: GrowthIn):
+        k = kid(row_id)
+        if body.weight is None and body.length is None and body.head is None:
+            raise HTTPException(422, "Add a weight, a length or a head size")
+        return changed(store.add_growth(row_id, kid_day(k, body.day), body.weight, body.length, body.head,
+                                        body.note.strip(), body.id), "kids")
+
+    @app.delete("/api/growth/{row_id}")
+    def delete_growth(row_id: str):
+        must(store.delete("growth", row_id) or None, "measurement")
+        return changed({"ok": True}, "kids")
+
+    @app.put("/api/kids/{row_id}/care/{code}")
+    def care_done(row_id: str, code: str, body: CareIn):
+        k = kid(row_id)
+        if code not in kids.CODES:
+            raise HTTPException(404, "No such check-up or vaccine")
+        day = kid_day(k, body.day) if "day" not in body.model_fields_set or body.day else None
+        return changed(store.set_care(row_id, code, day), "kids")
+
+    @app.post("/api/kids/{row_id}/care/catch-up")
+    def care_catch_up(row_id: str):
+        """Marks done everything from before the child was added to Hearth that's still asking."""
+        k = kid(row_id)
+        today = datetime.now(settings.tz).date()
+        asking = [c["code"] for c in kids.care(k, store.kid_rows("care", row_id), today) if c["state"] == "check"]
+        for code in asking:
+            store.set_care(row_id, code, None)
+        return changed({"done": asking}, "kids")
+
+    @app.post("/api/kids/{row_id}/care", status_code=201)
+    def care_extra(row_id: str, body: ExtraIn):
+        k = kid(row_id)
+        return changed(store.set_care(row_id, None, kid_day(k, body.day), body.name.strip()), "kids")
+
+    @app.delete("/api/care/{row_id}")
+    def care_undo(row_id: str):
+        must(store.delete("care", row_id) or None, "care entry")
+        return changed({"ok": True}, "kids")
+
+    @app.post("/api/kids/{row_id}/firsts", status_code=201)
+    def add_first(row_id: str, body: FirstIn):
+        k = kid(row_id)
+        text, code = body.text.strip(), body.code
+        if code:
+            if code not in milestones.BY_CODE:
+                raise HTTPException(404, "No such milestone")
+            text = milestones.words(milestones.BY_CODE[code]["text"], k["sex"])
+        elif text:  # typed in by hand, but it's on the checklist: tick it there too
+            match = [m for m in milestones.ALL if milestones.words(m["text"], k["sex"]).lower() == text.lower()]
+            if match:
+                code, text = match[0]["code"], milestones.words(match[0]["text"], k["sex"])
+        else:
+            raise HTTPException(422, "Say what happened")
+        return changed(store.add_first(row_id, kid_day(k, body.day), text, code, body.id), "kids")
+
+    @app.patch("/api/firsts/{row_id}")
+    def edit_first(row_id: str, body: FirstPatch):
+        f = must(store.get("firsts", row_id), "first")
+        fields = body.model_dump(exclude_unset=True, exclude_none=True)
+        k = kid(f["kid"])
+        if "day" in fields:
+            fields["day"] = kid_day(k, fields["day"])
+        if "code" in fields:
+            if fields["code"] not in milestones.BY_CODE:
+                raise HTTPException(404, "No such milestone")
+            if any(x["code"] == fields["code"] and x["id"] != row_id for x in store.kid_rows("firsts", k["id"])):
+                raise HTTPException(409, "That milestone is already ticked")
+            fields["text"] = milestones.words(milestones.BY_CODE[fields["code"]]["text"], k["sex"])
+        return changed(store.update("firsts", row_id, fields), "kids")
+
+    @app.delete("/api/firsts/{row_id}")
+    def delete_first(row_id: str):
+        must(store.delete("firsts", row_id) or None, "first")
+        return changed({"ok": True}, "kids")
+
+    @app.post("/api/kids/{row_id}/questions", status_code=201)
+    def add_question(row_id: str, body: QuestionIn):
+        kid(row_id)
+        return changed(store.add_question(row_id, body.text.strip(), body.id), "kids")
+
+    @app.patch("/api/questions/{row_id}")
+    def edit_question(row_id: str, body: QuestionPatch):
+        return changed(must(store.update("questions", row_id, body.model_dump(exclude_unset=True)), "question"), "kids")
+
+    @app.delete("/api/questions/{row_id}")
+    def delete_question(row_id: str):
+        must(store.delete("questions", row_id) or None, "question")
+        return changed({"ok": True}, "kids")
 
     @app.get("/api/calendar")
     async def calendar(refresh: bool = False):
@@ -551,11 +732,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     def today() -> str:
         return datetime.now(settings.tz).date().isoformat()
-
-    def must(row, what: str):
-        if row is None:
-            raise HTTPException(404, f"No such {what}")
-        return row
 
     @app.get("/api/launch", dependencies=[Depends(local_only)])
     def launch_state():

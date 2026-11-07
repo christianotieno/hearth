@@ -77,6 +77,18 @@ Every event has **+ Checklist** for things to bring or do: the referral letter, 
 
 Replies and papers the house is waiting for from other people: the bank's answer, a document from an embassy. Each one says who it's with, how long it has been, and when to chase. When that day comes it turns red and the overview counts it. **Nudged** means you chased them and moves the date a week on; **Heard back** takes it off the list (with Undo). From the terminal: `hearth.cli waiting`, `wait`, `nudged` and `heard`.
 
+## Children
+
+Each child gets a section at the bottom of the overview, open to everyone at home:
+
+- **Growth.** Weight, length and head size, each with its percentile on the [WHO Child Growth Standards](https://www.who.int/tools/child-growth-standards) (birth to 5 years, by sex and age in days), and a chart of the measurements on the percentile curves. A gentle note appears if a measurement is outside the 3rd–97th percentiles, or has dropped about two percentile lines over a month or more (not counted in the first two weeks, when babies lose weight and regain it). `scripts/make_who_growth.py` rebuilds `hearth/who_growth.json` from the WHO's own tables.
+- **Care.** Check-ups from Portugal's child health programme (PNSIJ) and vaccines from the national vaccination plan (PNV), with what's due now, what's late and what's next. Things due before the child was added to Hearth are asked about once instead of shown as late. Anything outside the schedule (the RSV antibody, a flu vaccine) can be added. The health booklet has the final word if the plan changes.
+- **Milestones.** The CDC's milestone checklists from 2 months to 2 years, by age and by area (social, talking, thinking, moving). Ticking one logs the day it was first seen (tap the date to change it). A timeline puts each milestone seen at the age it happened next to the age most children do it by, and each age comes with everyday play ideas towards it.
+- **Check-up prep.** Under the next check-up: the latest growth, what's new since the last visit, milestones whose age has come but aren't ticked yet (worth mentioning), and a list of questions to ask. Tick a question when it's been asked.
+- **Firsts.** The household's own moments that are on no checklist: first bath, first visit to grandparents.
+
+From the terminal: `hearth.cli kids`, `kid`, `measure`, `had`, `seen`, `ask`, `prep` and `first`. The morning `brief` lists check-ups and vaccines that are due.
+
 ## Personal control room
 
 `http://localhost:8787/control`, opened on the Mac mini itself, shows GitHub, messages and social accounts. Hearth refuses the page and its data from every other device, phones and Tailscale included, with a plain 404. On the Mac mini, the sidebar of the main page links to it.
@@ -147,7 +159,9 @@ For an iPhone wallpaper, build `desktop/wallpaper.swift` and pass your phone's s
 | Path | What |
 |---|---|
 | `hearth/app.py` | API routes and live update stream (`/api/stream`) |
-| `hearth/db.py` | SQLite tables: members, rhythms, items, checklists, places, venues, travel modes |
+| `hearth/db.py` | SQLite tables: members, rhythms, items, children's growth, care and firsts, checklists, places, venues, travel modes |
+| `hearth/kids.py` | WHO growth percentiles, the check-up and vaccine schedule, milestones and check-up prep |
+| `hearth/milestones.py` | The milestone checklists (adapted from the CDC's) and play ideas |
 | `hearth/calendar.py` | iCal fetch, recurrence expansion, 5-minute cache |
 | `hearth/places.py` | Event location lookups and venue search (Nominatim), cached in SQLite |
 | `hearth/routes.py` | Travel times and directions from Valhalla |

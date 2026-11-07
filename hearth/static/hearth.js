@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const DAY = 864e5;
 const PALETTE = ["#e2773d", "#5fa8d3", "#9b8cf2", "#6fbf73", "#e9a83a", "#e86a9a"];
-const state = { events: null, calendar: null, places: null, trips: null, route: null, weather: null, checks: [], openChecks: new Set(), expanded: new Set(), members: [], rhythms: null, list: null, waits: null, me: null, filter: "all" };
+const state = { kids: null, measure: "weight", showDone: new Set(), mfocus: {}, prepOpen: {}, events: null, calendar: null, places: null, trips: null, route: null, weather: null, checks: [], openChecks: new Set(), expanded: new Set(), members: [], rhythms: null, list: null, waits: null, me: null, filter: "all" };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sod = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
@@ -74,9 +74,10 @@ function connectStream() {
   es.addEventListener("change", ev => {
     let kind = "state"; try { kind = JSON.parse(ev.data).kind; } catch {}
     if (kind === "calendar") return loadCalendar();  // a venue or travel mode changed
+    if (kind === "kids") return loadKids();
     clearTimeout(t); t = setTimeout(loadState, 120);
   });
-  es.onopen = () => { setConn("live", "Live"); loadState(); };
+  es.onopen = () => { setConn("live", "Live"); loadState(); loadKids(); };
   es.onerror = () => setConn("down", "Reconnecting");
 }
 function setConn(cls, text) { const el = $("#conn"); el.className = `conn ${cls}`; el.textContent = text; }
@@ -180,6 +181,13 @@ function renderHeader() {
     const replies = n => `${n} ${n === 1 ? "reply" : "replies"}`;
     if (chase) bits.push(`<span class="hot">${replies(chase)} to chase</span>`);
     else if (state.waits.length) bits.push(`waiting on ${replies(state.waits.length)}`);
+  }
+  for (const k of state.kids || []) {
+    const due = careDue(k);
+    if (!due.length) continue;
+    const cls = due.some(c => c.state === "over") ? "hot" : "warm";
+    bits.push(due.length === 1 ? `<span class="${cls}">${esc(k.name)}'s ${esc(due[0].name)} ${/s$/.test(due[0].name) ? "are" : "is"} due</span>`
+                               : `<span class="${cls}">${esc(k.name)} has ${due.length} things due at the health centre</span>`);
   }
   const name = member(state.me)?.name;
   const lead = `${hello}${name ? `, ${esc(name)}` : ""}.`;
@@ -934,12 +942,360 @@ $("#wa-form").addEventListener("submit", async e => {
   try { await api("POST", "/api/waits", { text, who, chase, by: state.me }); $("#wa-text").value = ""; $("#wa-who").value = ""; } catch { fail(); }
 });
 
+/* ---------- Children ----------
+   Growth against the WHO curves, check-ups and vaccines, and firsts. The server works out the
+   percentiles and what's due (hearth/kids.py); this draws it and sends taps back. */
+const MEASURES = { weight: ["Weight", "kg", 0.01], length: ["Length", "cm", 0.1], head: ["Head", "cm", 0.1] };
+const fmtDay = s => s ? shortDay(parseDay(s)) : "";
+const num1 = n => (Math.round(n * 100) / 100).toString();
+async function loadKids() {
+  try { state.kids = (await api("GET", "/api/kids")).kids; renderKids(); renderHeader(); } catch {}
+}
+function careDue(k) { return k.care.filter(c => ["over", "due"].includes(c.state)); }
+function renderKids() {
+  if (!state.kids) return;
+  const box = $("#kids"), open = document.activeElement?.closest("#kids form") && document.activeElement.id;
+  const keep = [...box.querySelectorAll("form input")].map(i => [i.id, i.value]).filter(([, v]) => v);
+  $("#nav-kids-name").textContent = state.kids.length === 1 ? state.kids[0].name : "Children";
+  const due = state.kids.reduce((n, k) => n + careDue(k).length, 0);
+  $("#nav-kids").textContent = due || "";
+  $("#nav-kids").className = `count ${state.kids.some(k => k.care.some(c => c.state === "over")) ? "hot" : ""}`;
+  box.innerHTML = state.kids.length ? state.kids.map(kidPanels).join("") : addKidPanel();
+  for (const [id, v] of keep) { const el = document.getElementById(id); if (el && el.type !== "date") el.value = v; }  // a live update mid-typing keeps what's typed
+  if (open) document.getElementById(open)?.focus();
+}
+function addKidPanel() {
+  return `
+  <section class="panel" aria-labelledby="kid-add-h">
+    <div class="panel-head"><div><span class="label">Hearth / Family</span><h2 id="kid-add-h">Children / Add.</h2>
+      <p class="panel-sub">Follow a child's growth on the WHO charts, their check-ups and vaccines, and their firsts</p></div></div>
+    <form class="add" data-form="kid">
+      <input type="text" id="kid-name" placeholder="Name" aria-label="Name" maxlength="40" required>
+      <label for="kid-born">born <input type="date" id="kid-born" max="${isoDay(new Date())}" required></label>
+      <select id="kid-sex" aria-label="Boy or girl, for the growth charts"><option value="boy">Boy</option><option value="girl">Girl</option></select>
+      <button class="rbtn" type="submit">Add</button>
+    </form>
+  </section>`;
+}
+function kidPanels(k) {
+  const id = esc(k.id);
+  return `
+  <div class="grid kid" data-kid="${id}">
+    <div class="col">${growthPanel(k)}${milestonesPanel(k)}</div>
+    <div class="col">${carePanel(k)}${firstsPanel(k)}</div>
+  </div>`;
+}
+
+/* Growth: three tiles, the chart for the chosen measure, and the add form. */
+function growthPanel(k) {
+  const id = esc(k.id), m = state.measure, g = k.growth[m], today = isoDay(new Date());
+  const tiles = Object.entries(MEASURES).map(([key, [name, unit]]) => {
+    const p = k.growth[key].latest;
+    return `<button type="button" class="kid-tile" data-act="measure" data-m="${key}" aria-pressed="${key === m}">
+      <span class="label">${name}</span>
+      <b>${p ? `${num1(p.value)}<small>${unit}</small>` : "–"}</b>
+      <span>${p ? `${esc(p.label)} · ${fmtDay(p.day)}` : "Not measured yet"}</span></button>`;
+  }).join("");
+  const notes = Object.values(k.growth).flatMap(x => x.notes).map(n => `<p class="kid-note">${esc(n)}</p>`).join("");
+  const rows = k.measurements.slice(0, 5).map(r => `
+    <li class="item" data-id="${esc(r.id)}"><span class="ms-day">${fmtDay(r.day)}</span>
+      <span class="ms-vals">${Object.entries(MEASURES).map(([key, [, unit]]) => r[key] == null ? "" : `${num1(r[key])} ${unit}`).filter(Boolean).join(" · ")}${r.note ? ` · ${esc(r.note)}` : ""}</span>
+      <button type="button" class="rbtn ghost" data-act="del-growth" aria-label="Remove the measurement from ${fmtDay(r.day)}">✕</button></li>`).join("");
+  return `
+  <section class="panel" id="kid-${id}" aria-labelledby="kid-h-${id}">
+    <div class="panel-head">
+      <div><span class="label">Hearth / Family</span><h2 id="kid-h-${id}">${esc(k.name)} / Growth.</h2>
+        <p class="panel-sub">${esc(k.age_text)} · born ${fmtDay(k.born)}</p></div>
+      <span class="hint">WHO growth standards</span>
+    </div>
+    <div class="kid-tiles">${tiles}</div>
+    ${growthChart(k, m)}
+    ${notes}
+    <form class="add" data-form="growth">
+      <label for="g-day-${id}">on <input type="date" id="g-day-${id}" value="${today}" min="${esc(k.born)}" max="${today}" required></label>
+      ${Object.entries(MEASURES).map(([key, [name, unit, step]]) => `<label for="g-${key}-${id}"><input type="number" id="g-${key}-${id}" data-m="${key}" step="${step}" min="0" inputmode="decimal" placeholder="${name.toLowerCase()}" aria-label="${name} in ${unit}"> ${unit}</label>`).join("")}
+      <button class="rbtn" type="submit">Add</button>
+    </form>
+    ${rows ? `<ul class="list kid-ms" aria-label="Recent measurements">${rows}</ul>` : ""}
+  </section>`;
+}
+function niceStep(span, n) {
+  const raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].map(f => f * mag).find(s => s >= raw);
+}
+function growthChart(k, m) {
+  const narrow = typeof innerWidth === "number" && innerWidth < 640;  // fewer units across, so the labels stay readable on a phone
+  const g = k.growth[m], W = narrow ? 360 : 600, H = narrow ? 240 : 250, L = 30, R = 36, T = 10, B = 24;
+  const end = k.chart_end, c = g.curves, pts = g.points;
+  const vals = [...c["3"], ...c["97"]].map(p => p[1]).concat(pts.map(p => p.value));
+  const step = niceStep(Math.max(...vals) - Math.min(...vals), 5);
+  const lo = Math.floor(Math.min(...vals) / step) * step, hi = Math.ceil(Math.max(...vals) / step) * step;
+  const x = d => L + (W - L - R) * d / end, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const line = pts => pts.map(([d, v], i) => `${i ? "L" : "M"}${x(d).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const band = (a, b) => `${line(c[a])}${c[b].slice().reverse().map(([d, v]) => `L${x(d).toFixed(1)},${y(v).toFixed(1)}`).join("")}Z`;
+  const grid = [];
+  for (let v = lo; v <= hi + 1e-9; v += step) grid.push(`<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="gc-grid"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${num1(v)}</text>`);
+  const months = end / 30.4375, every = months <= 12 ? 1 : months <= 24 ? 3 : 6;
+  for (let mo = 0; mo <= months; mo += every) {
+    const label = mo === 0 ? "Birth" : mo % 12 === 0 && mo >= 24 ? `${mo / 12}y` : `${mo}m`;
+    grid.push(`<text x="${x(mo * 30.4375)}" y="${H - 6}" text-anchor="middle">${label}</text>`);
+  }
+  const labels = Object.keys(c).map(p => `<text x="${W - R + 5}" y="${y(c[p][c[p].length - 1][1]) + 3}" class="gc-p">${p === "3" ? "3rd" : `${p}th`}</text>`).join("");
+  const dots = pts.map(p => `<circle cx="${x(p.age)}" cy="${y(p.value)}" r="3.6"><title>${fmtDay(p.day)}: ${num1(p.value)} ${g.unit}, ${esc(p.label)}</title></circle>`).join("");
+  const today = k.age <= end ? `<line x1="${x(k.age)}" x2="${x(k.age)}" y1="${T}" y2="${H - B}" class="gc-today"/><text x="${x(k.age)}" y="${T + 8}" class="gc-today-l" text-anchor="middle">Today</text>` : "";
+  return `
+  <div class="gchart">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(k.name)}'s ${MEASURES[m][0].toLowerCase()} on the WHO percentile curves${pts.length ? `, latest ${esc(pts[pts.length - 1].label)}` : ""}">
+      ${grid.join("")}
+      <path d="${band("3", "97")}" class="gc-outer"/><path d="${band("15", "85")}" class="gc-inner"/>
+      <path d="${line(c["50"])}" class="gc-mid"/><path d="${line(c["3"])}" class="gc-edge"/><path d="${line(c["97"])}" class="gc-edge"/>
+      ${today}${labels}
+      ${pts.length > 1 ? `<path d="${line(pts.map(p => [p.age, p.value]))}" class="gc-line"/>` : ""}
+      <g class="gc-dots">${dots}</g>
+    </svg>
+    ${pts.length ? "" : `<p class="note">No ${MEASURES[m][0].toLowerCase()} yet. Add one below, from today or from the health booklet.</p>`}
+  </div>`;
+}
+
+/* Care: what's due, things from before Hearth to confirm, what's coming, and what's done. */
+function carePanel(k) {
+  const id = esc(k.id);
+  const ask = k.care.filter(c => c.state === "check");
+  const now = k.care.filter(c => ["over", "due", "soon"].includes(c.state));
+  const next = k.care.filter(c => c.state === "later").slice(0, Math.max(1, 3 - now.length));
+  const done = k.care.filter(c => c.state === "done").reverse();
+  const showDone = state.showDone.has(k.id);
+  const row = c => `
+    <li class="r" data-state="${c.state}" data-code="${esc(c.code || "")}" data-id="${esc(c.id || "")}">
+      <div><div class="r-head"><span class="kind kind-${c.kind}" title="${c.kind === "shot" ? "Vaccine" : c.kind === "visit" ? "Check-up" : c.kind === "test" ? "Test" : "Extra"}"></span><span class="r-name">${esc(c.name)}</span></div>
+        <div class="r-meta">${[esc(c.detail), c.kind === "extra" || ["later", "soon"].includes(c.state) ? "" : `${c.state === "done" ? "due " : ""}${fmtDay(c.due)}`].filter(Boolean).join(" · ")}</div></div>
+      <div class="r-actions"><span class="pill">${esc(c.state === "done" && c.label.startsWith("Done ") ? `Done ${fmtDay(c.label.slice(5))}` : c.label)}</span>
+        ${c.state === "done" ? `<button class="rbtn ghost" type="button" data-act="care-undo" aria-label="Not done: ${esc(c.name)}">✕</button>`
+                             : `<button class="rbtn primary" type="button" data-act="care-done">Done</button>`}</div>
+    </li>`;
+  return `
+  <section class="panel care" aria-labelledby="care-h-${id}">
+    <div class="panel-head"><div><span class="label">Hearth / Care</span><h2 id="care-h-${id}">${esc(k.name)} / Care.</h2>
+      <p class="panel-sub">Check-ups and vaccines from Portugal's national programmes</p></div></div>
+    ${ask.length ? `
+    <div class="kid-ask">
+      <p>Hearth started following ${esc(k.name)} recently. Were these done? Tick the ones that were.</p>
+      <ul class="list">${ask.map(c => `<li class="item" data-code="${esc(c.code)}"><input type="checkbox" id="ask-${id}-${esc(c.code)}" data-act="ask-tick"><label for="ask-${id}-${esc(c.code)}">${esc(c.name)} <span class="r-meta">· ${fmtDay(c.due)}</span></label></li>`).join("")}</ul>
+      <button class="rbtn primary" type="button" data-act="catch-up">All of these were done</button>
+    </div>` : ""}
+    <ul class="rhythms">${now.concat(next).map(row).join("") || `<li class="note">Nothing due. All caught up.</li>`}</ul>
+    ${done.length ? `<button type="button" class="linkish hint kid-more" data-act="show-done" aria-expanded="${showDone}">${showDone ? "Hide" : "Show"} ${done.length} done</button>` : ""}
+    ${showDone ? `<ul class="rhythms kid-done">${done.map(row).join("")}</ul>` : ""}
+    ${k.prep ? prepCard(k) : ""}
+    <p class="kid-src">Following the PNV and PNSIJ schedules. The health booklet (boletim) and the nurse have the final word.</p>
+    <form class="add" data-form="extra">
+      <input type="text" id="x-name-${id}" placeholder="Something else: RSV antibody, flu vaccine…" aria-label="Something outside the schedule" maxlength="60" required>
+      <label for="x-day-${id}">on <input type="date" id="x-day-${id}" value="${isoDay(new Date())}" min="${esc(k.born)}" max="${isoDay(new Date())}" required></label>
+      <button class="rbtn" type="submit">Add</button>
+    </form>
+  </section>`;
+}
+
+/* Milestones: a timeline of what's been seen against the age most children do it by, the
+   checklist for one age at a time, and play ideas towards it. Ticking one logs it as a first. */
+const AREA_SHORT = { social: "Social", talk: "Talking", think: "Thinking", move: "Moving" };
+const MONTH = 30.4375;
+function milestonesPanel(k) {
+  const id = esc(k.id), ms = k.milestones;
+  const pick = state.mfocus[k.id] ?? ms.focus, cp = ms.checkpoints.find(c => c.months === pick) || ms.checkpoints[0];
+  const tabs = ms.checkpoints.map(c => `<button type="button" data-act="mtab" data-months="${c.months}" aria-pressed="${c.months === cp.months}"
+      class="${c.reached && c.seen < c.total ? "open" : ""}">${c.months < 24 ? `${c.months}m` : `${c.months / 12}y`}<small>${c.seen}/${c.total}</small></button>`).join("");
+  const groups = Object.entries(ms.areas).map(([area, name]) => {
+    const items = cp.items.filter(i => i.area === area);
+    return `<div class="m-group"><span class="label">${esc(name)}</span><ul class="list">${items.map(i => `
+      <li class="item m-item ${i.seen ? "done" : ""}" data-code="${esc(i.code)}" ${i.seen ? `data-id="${esc(i.seen.id)}"` : ""}>
+        <input type="checkbox" id="m-${id}-${esc(i.code)}" data-act="mtick" ${i.seen ? "checked" : ""}>
+        <label for="m-${id}-${esc(i.code)}">${esc(i.text)}</label>
+        ${i.seen ? `<span class="m-day"><button type="button" data-act="mday-pick" title="Change the day">${parseDay(i.seen.day).toLocaleDateString([], { day: "numeric", month: "short" })}</button><input type="date" data-act="mday" value="${esc(i.seen.day)}" min="${esc(k.born)}" max="${isoDay(new Date())}" aria-label="Day first seen" tabindex="-1"></span>` : ""}
+      </li>`).join("")}</ul></div>`;
+  }).join("");
+  const lead = cp.reached
+    ? (cp.seen === cp.total ? `All ${cp.total} seen. Lovely.` : `${cp.seen} of ${cp.total} seen. Most children do these by ${cp.label}: tick them as you notice them, and mention any you haven't seen at the next check-up.`)
+    : `Coming up: most children do these by ${cp.label}. ${cp.seen ? `${cp.seen} seen already.` : ""}`;
+  return `
+  <section class="panel" aria-labelledby="ms-h-${id}">
+    <div class="panel-head"><div><span class="label">Hearth / Development</span><h2 id="ms-h-${id}">${esc(k.name)} / Milestones.</h2>
+      <p class="panel-sub">${k.sex === "girl" ? "Her" : "His"} own pace, next to what most children do by each age</p></div><span class="hint">CDC checklists</span></div>
+    ${timeline(k)}
+    <div class="seg m-tabs" role="group" aria-label="Checklist by age">${tabs}</div>
+    <p class="m-lead">${esc(lead)}</p>
+    <div class="m-groups">${groups}</div>
+    <div class="m-play"><span class="label">Play towards ${esc(cp.label)}</span><ul>${cp.play.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
+  </section>`;
+}
+function timeline(k) {
+  const ms = k.milestones, own = k.firsts.filter(f => !f.code);
+  const ageM = k.age / MONTH, endM = Math.min(24, Math.max(6, Math.ceil(ageM) + 3, ms.focus + 1));
+  const narrow = typeof innerWidth === "number" && innerWidth < 640;
+  const W = narrow ? 360 : 600, L = 58, R = 10, T = 6, RH = 24, rows = [...Object.keys(ms.areas), "own"], H = T + rows.length * RH + 22;
+  const x = m => L + (W - L - R) * Math.min(m, endM) / endM, yRow = i => T + i * RH + RH / 2;
+  const out = [];
+  rows.forEach((r, i) => out.push(`<text x="${L - 8}" y="${yRow(i) + 3}" text-anchor="end">${r === "own" ? "Own firsts" : AREA_SHORT[r]}</text>`,
+                                   `<line x1="${L}" x2="${W - R}" y1="${yRow(i)}" y2="${yRow(i)}" class="tl-row"/>`));
+  for (const c of ms.checkpoints.filter(c => c.months <= endM))
+    out.push(`<line x1="${x(c.months)}" x2="${x(c.months)}" y1="${T}" y2="${H - 22}" class="tl-cp"/><text x="${x(c.months)}" y="${H - 8}" text-anchor="middle">${c.months}m</text>`);
+  out.push(`<text x="${x(0)}" y="${H - 8}" text-anchor="middle">Birth</text>`);
+  if (ageM <= endM) out.push(`<line x1="${x(ageM)}" x2="${x(ageM)}" y1="${T}" y2="${H - 22}" class="gc-today"/>`);
+  for (const c of ms.checkpoints.filter(c => c.months <= endM)) {
+    rows.slice(0, 4).forEach((area, ri) => {
+      const items = c.items.filter(i => i.area === area);
+      items.forEach((it, j) => {
+        const dy = (j - (items.length - 1) / 2) * Math.min(4, 14 / Math.max(1, items.length - 1)), y = yRow(ri) + dy;
+        const by = `<circle cx="${x(c.months)}" cy="${y}" r="3" class="tl-by ${c.reached && !it.seen ? "open" : ""}"><title>${esc(it.text)}: most children by ${c.label}${it.seen ? "" : c.reached ? ", not ticked yet" : ""}</title></circle>`;
+        if (!it.seen) return out.push(by);
+        const sx = x(it.seen.age / MONTH);
+        out.push(`<line x1="${sx}" x2="${x(c.months)}" y1="${y}" y2="${y}" class="tl-link"/>`, by,
+                 `<circle cx="${sx}" cy="${y}" r="3.4" class="tl-seen"><title>${esc(it.text)}: ${fmtDay(it.seen.day)}, at ${esc(k.firsts.find(f => f.id === it.seen.id)?.age_text || "")}</title></circle>`);
+      });
+    });
+  }
+  own.filter(f => f.age / MONTH <= endM).forEach(f => {
+    const cx = x(f.age / MONTH), cy = yRow(4);
+    out.push(`<rect x="${cx - 3.2}" y="${cy - 3.2}" width="6.4" height="6.4" transform="rotate(45 ${cx} ${cy})" class="tl-own"><title>${esc(f.text)}: ${fmtDay(f.day)}, at ${esc(f.age_text)}</title></rect>`);
+  });
+  return `
+  <div class="tl"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Timeline of ${esc(k.name)}'s milestones from birth to ${endM} months">${out.join("")}</svg>
+    <p class="tl-key"><span><i class="k-seen"></i>Seen, at ${k.sex === "girl" ? "her" : "his"} age then</span><span><i class="k-by"></i>Age most children do it by</span><span><i class="k-open"></i>Not ticked yet</span></p></div>`;
+}
+
+/* Check-up prep: what to bring to the next visit. Open by default when the visit is close. */
+function prepCard(k) {
+  const id = esc(k.id), p = k.prep, close = ["over", "due", "soon"].includes(p.state);
+  const open = state.prepOpen[k.id] ?? close;
+  const qs = k.questions.filter(q => !q.asked);
+  return `
+  <div class="prep ${open ? "is-open" : ""}" data-state="${esc(p.state)}">
+    <button type="button" class="prep-head" data-act="prep-toggle" aria-expanded="${open}">
+      <span><span class="label">Check-up prep</span><b>${esc(p.visit)}</b></span><span class="pill">${esc(p.label)}</span></button>
+    ${open ? `
+    <div class="prep-body">
+      <div><span class="label">Growth to compare</span>${p.growth.length ? `<ul>${p.growth.map(g => `<li>${esc(g).replace(/\((\d{4}-\d{2}-\d{2})\)$/, (_, d) => `<span class="r-meta">· ${fmtDay(d)}</span>`)}</li>`).join("")}</ul>` : `<p class="note">Nothing measured yet. The nurse will weigh and measure ${esc(k.name)}: add the numbers here after.</p>`}</div>
+      <div><span class="label">New since ${fmtDay(p.since)}</span>${p.seen.length ? `<ul>${p.seen.map(f => `<li>${esc(f.text)} <span class="r-meta">· ${fmtDay(f.day)}</span></li>`).join("")}</ul>` : `<p class="note">Nothing logged since the last check-up.</p>`}</div>
+      <div><span class="label">Not ticked yet</span>${p.not_seen.length ? `
+        <p class="prep-hint">If you haven't seen these, mention them. The nurse can say whether anything needs a closer look; often it's just a matter of time.</p>
+        <ul class="list">${p.not_seen.map(m => `<li class="item" data-code="${esc(m.code)}"><input type="checkbox" id="p-${id}-${esc(m.code)}" data-act="mtick"><label for="p-${id}-${esc(m.code)}">${esc(m.text)} <span class="r-meta">· by ${m.months} months</span></label></li>`).join("")}</ul>`
+        : `<p class="note">Everything on the checklist so far has been seen.</p>`}</div>
+      <div><span class="label">Questions to ask</span>
+        <ul class="list">${qs.map(q => `<li class="item" data-qid="${esc(q.id)}"><input type="checkbox" id="q-${esc(q.id)}" data-act="asked"><label for="q-${esc(q.id)}">${esc(q.text)}</label><button type="button" class="rbtn ghost" data-act="del-q" aria-label="Remove the question">✕</button></li>`).join("")}</ul>
+        <form class="add" data-form="question">
+          <input type="text" id="q-text-${id}" placeholder="Sleep, feeding, a rash, vitamin D…" aria-label="A question for the nurse or doctor" maxlength="200" required>
+          <button class="rbtn" type="submit">Add</button>
+        </form></div>
+    </div>` : ""}
+  </div>`;
+}
+
+/* Firsts: the household's own moments, the ones on no checklist. */
+function firstsPanel(k) {
+  const id = esc(k.id), own = k.firsts.filter(f => !f.code);
+  return `
+  <section class="panel" aria-labelledby="firsts-h-${id}">
+    <div class="panel-head"><div><span class="label">Hearth / Memories</span><h2 id="firsts-h-${id}">${esc(k.name)} / Firsts.</h2>
+      <p class="panel-sub">The moments on no checklist: first bath, first visit to Grandma, first beach</p></div></div>
+    <ul class="rhythms">${own.map(f => `
+      <li class="r" data-id="${esc(f.id)}"><div><div class="r-name">${esc(f.text)}</div><div class="r-meta">${fmtDay(f.day)} · at ${esc(f.age_text)}</div></div>
+        <div class="r-actions"><button class="rbtn ghost" type="button" data-act="del-first" aria-label="Remove ${esc(f.text)}">✕</button></div></li>`).join("")
+      || `<li class="note">Nothing logged yet. The first one is always special.</li>`}</ul>
+    <form class="add" data-form="first">
+      <input type="text" id="f-text-${id}" placeholder="First bath, first trip to the sea…" aria-label="What happened" maxlength="80" required>
+      <label for="f-day-${id}">on <input type="date" id="f-day-${id}" value="${isoDay(new Date())}" min="${esc(k.born)}" max="${isoDay(new Date())}" required></label>
+      <button class="rbtn" type="submit">Add</button>
+    </form>
+  </section>`;
+}
+
+const kidOf = el => state.kids.find(k => k.id === el.closest("[data-kid]")?.dataset.kid);
+$("#kids").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]"); if (!btn || btn.tagName === "INPUT") return;  // checkboxes and dates: see "change"
+  const k = kidOf(btn), act = btn.dataset.act;
+  if (act === "measure") { state.measure = btn.dataset.m; store.set("hearth.measure", state.measure); return renderKids(); }
+  if (act === "show-done") { state.showDone.has(k.id) ? state.showDone.delete(k.id) : state.showDone.add(k.id); return renderKids(); }
+  if (act === "mday-pick") { const input = btn.nextElementSibling; try { input.showPicker(); } catch { input.focus(); } return; }
+  if (act === "mtab") { state.mfocus[k.id] = +btn.dataset.months; return renderKids(); }
+  if (act === "prep-toggle") { state.prepOpen[k.id] = btn.getAttribute("aria-expanded") !== "true"; return renderKids(); }
+  const li = btn.closest("[data-id], [data-code]"), rid = li?.dataset.id, code = li?.dataset.code;
+  try {
+    if (act === "care-done") {
+      const row = await api("PUT", `/api/kids/${k.id}/care/${code}`, {});
+      toast(`${k.name}: ${li.querySelector(".r-name").textContent} done`, () => api("DELETE", `/api/care/${row.id}`).catch(fail));
+    } else if (act === "care-undo") {
+      const c = k.care.find(x => x.id === rid);
+      await api("DELETE", `/api/care/${rid}`);
+      toast(`${c.name}: not done`, () => (c.code ? api("PUT", `/api/kids/${k.id}/care/${c.code}`, { day: c.day })
+                                                  : api("POST", `/api/kids/${k.id}/care`, { name: c.name, day: c.day })).catch(fail));
+    } else if (act === "catch-up") {
+      const r = await api("POST", `/api/kids/${k.id}/care/catch-up`);
+      toast(`Ticked ${plural(r.done.length, "earlier item")}`);
+    } else if (act === "del-growth") {
+      const r = k.measurements.find(x => x.id === rid);
+      await api("DELETE", `/api/growth/${rid}`);
+      toast(`Removed the measurement from ${fmtDay(r.day)}`, () => api("POST", `/api/kids/${k.id}/growth`, r).catch(fail));
+    } else if (act === "del-first") {
+      const f = k.firsts.find(x => x.id === rid);
+      await api("DELETE", `/api/firsts/${rid}`);
+      toast(`Removed ${f.text}`, () => api("POST", `/api/kids/${k.id}/firsts`, { id: f.id, text: f.text, day: f.day }).catch(fail));
+    } else if (act === "del-q") {
+      const q = k.questions.find(x => x.id === btn.closest("[data-qid]").dataset.qid);
+      await api("DELETE", `/api/questions/${q.id}`);
+      toast("Question removed", () => api("POST", `/api/kids/${k.id}/questions`, { id: q.id, text: q.text }).catch(fail));
+    }
+  } catch { fail(); }
+});
+$("#kids").addEventListener("change", async e => {
+  const el = e.target, act = el.dataset.act; if (!act) return;
+  const k = kidOf(el), li = el.closest("[data-code], [data-qid]");
+  try {
+    if (act === "ask-tick") await api("PUT", `/api/kids/${k.id}/care/${li.dataset.code}`, { day: null });
+    else if (act === "mtick" && el.checked) {
+      const f = await api("POST", `/api/kids/${k.id}/firsts`, { code: li.dataset.code });
+      toast(`${k.name}: ${f.text}`, () => api("DELETE", `/api/firsts/${f.id}`).catch(fail));
+    } else if (act === "mtick") {
+      const f = k.firsts.find(x => x.code === li.dataset.code);
+      await api("DELETE", `/api/firsts/${f.id}`);
+      toast(`Unticked: ${f.text}`, () => api("POST", `/api/kids/${k.id}/firsts`, { id: f.id, code: f.code, day: f.day }).catch(fail));
+    } else if (act === "mday" && el.value) await api("PATCH", `/api/firsts/${li.dataset.id}`, { day: el.value });
+    else if (act === "asked") await api("PATCH", `/api/questions/${li.dataset.qid}`, { asked: isoDay(new Date()) });
+  } catch { if (el.type === "checkbox") el.checked = !el.checked; fail(); }
+});
+$("#kids").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, kind = f.dataset.form, k = kind === "kid" ? null : kidOf(f);
+  const val = sel => f.querySelector(sel).value.trim();
+  try {
+    if (kind === "kid") {
+      await api("POST", "/api/kids", { name: val("#kid-name"), born: val("#kid-born"), sex: val("#kid-sex") });
+    } else if (kind === "growth") {
+      const body = { day: val('input[type="date"]') };
+      f.querySelectorAll("[data-m]").forEach(i => { const v = parseFloat(i.value.replace(",", ".")); if (v > 0) body[i.dataset.m] = v; });
+      if (!body.weight && !body.length && !body.head) return toast("Add a weight, a length or a head size.");
+      await api("POST", `/api/kids/${k.id}/growth`, body);
+      f.querySelectorAll("[data-m]").forEach(i => i.value = "");
+    } else if (kind === "extra") {
+      await api("POST", `/api/kids/${k.id}/care`, { name: val('input[type="text"]'), day: val('input[type="date"]') });
+      f.querySelector('input[type="text"]').value = "";
+    } else if (kind === "first") {
+      const text = val('input[type="text"]');
+      await api("POST", `/api/kids/${k.id}/firsts`, { text, day: val('input[type="date"]') });
+      f.querySelector('input[type="text"]').value = "";
+      toast(`${k.name}: ${text}. Lovely.`);
+    } else if (kind === "question") {
+      await api("POST", `/api/kids/${k.id}/questions`, { text: val('input[type="text"]') });
+      f.querySelector('input[type="text"]').value = "";
+    }
+  } catch { toast("That didn't save. Check the numbers and the date."); }
+});
+
 /* ---------- Navigation ---------- */
 const navLinks = [...document.querySelectorAll("nav a")];
 function markNav() {
   let on = "top";
-  for (const id of ["waiting", "supply", "orders", "map", "ops"]) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.35) { on = id; break; } }
-  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = "waiting";
+  for (const id of ["kids", "waiting", "supply", "orders", "map", "ops"]) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.35) { on = id; break; } }
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = state.kids?.length ? "kids" : "waiting";
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }
 addEventListener("scroll", markNav, { passive: true });
@@ -1061,13 +1417,15 @@ document.addEventListener("keydown", e => {
 state.me = store.get("hearth.me");
 state.filter = store.get("hearth.filter") === "mine" ? "mine" : "all";
 state.showLater = store.get("hearth.later") === "1";
+if (MEASURES[store.get("hearth.measure")]) state.measure = store.get("hearth.measure");
 document.querySelectorAll("[data-filter]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.filter === state.filter)));
 renderHeader();
 requestAnimationFrame(tick);
 loadState().then(() => { if (!state.me || !member(state.me)) openPeople(); else setMe(state.me); });
 loadCalendar();
+loadKids();
 connectStream();
 setInterval(() => { renderHeader(); renderWeek(); renderRhythms(); renderMap(); }, 30000);
 setInterval(() => renderClock(new Date()), 1000);
 setInterval(() => loadCalendar(), 5 * 6e4);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadState(); loadCalendar(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadState(); loadCalendar(); loadKids(); } });

@@ -91,3 +91,23 @@ def test_waiting_on_lifecycle(h):
     assert "Waiting on\n  chase in 7 days" in cli(h, "brief")
     assert cli(h, "heard", "embassy").startswith("Heard back: Embassy in Nairobi")
     assert [w["who"] for w in h.state()["waits"]] == ["Cláudia"]
+
+
+def test_children(h):
+    assert "No children yet" in cli(h, "kids")
+    assert cli(h, "kid", "Gabriel", "--born", "2026-09-03", "--sex", "boy").startswith("Welcome, Gabriel")
+    assert cli(h, "measure", "--weight", "5.8", "--day", "2026-11-02") == "Gabriel, 2026-11-02: weight 5.8 kg (64th percentile)"
+    assert cli(h, "had", "2-month vacc", "--day", "2026-11-02") == "Gabriel: 2-month vaccines done 2026-11-02"
+    assert cli(h, "had", "RSV antibody", "--extra", "--day", "2026-09-04") == "Gabriel: RSV antibody done 2026-09-04"
+    assert cli(h, "first", "First", "smile", "--day", "2026-10-30") == "Gabriel: First smile (2026-10-30)"
+    assert cli(h, "seen", "head up", "--day", "2026-10-20") == "Gabriel: Holds head up when on tummy (2026-10-20)"
+    assert cli(h, "ask", "How", "much", "tummy", "time?") == "For Gabriel's next check-up: How much tummy time?"
+    cli(h, "first", "First chuckle", "--day", "2026-11-01")
+    assert cli(h, "seen", "chuckles", "--was", "chuckle") == "Gabriel: Chuckles when you try to make him laugh (2026-11-01)"
+    assert [f["code"] for f in h.kid(None)["firsts"] if f["day"] == "2026-11-01"] == ["4m-chuckles-when-you-try-to-make-him-laugh"]
+    prep = cli(h, "prep")
+    assert "  How much tummy time?" in prep and "  2026-10-20  Holds head up when on tummy" in prep
+    out = cli(h, "kids")
+    assert "Milestones: 1 of 11 seen for 2 months" in out
+    assert "Weight  5.8 kg  64th percentile · 2026-11-02" in out and "Head    not measured yet" in out
+    assert "2026-10-30  First smile (at 8 weeks)" in out

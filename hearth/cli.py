@@ -20,6 +20,16 @@ just as if someone had tapped the button. Point it elsewhere with HEARTH_URL.
     goal NAME --target N --unit U --due YYYY-MM-DD   add a launch goal
     gate NAME [--due YYYY-MM-DD]     add a go/no-go gate
     passed GATE                 mark a gate passed today
+    kids                        the children: growth percentiles, check-ups and vaccines due, firsts
+    kid NAME --born YYYY-MM-DD --sex boy|girl   add a child
+    measure [--weight KG] [--length CM] [--head CM] [--day D] [--kid K]   log a measurement
+    had ITEM [--day D] [--kid K] [--extra]   a check-up or vaccine was done ("2-month vaccines");
+                                --extra adds something outside the schedule ("RSV antibody")
+    first TEXT [--day D] [--kid K]   log a first ("First smile")
+    seen MILESTONE [--day D] [--kid K] [--was FIRST]   tick a milestone on the checklist ("head up");
+                                --was turns a first already logged into that milestone, keeping its day
+    ask QUESTION [--kid K]      a question to bring to the next check-up
+    prep [--kid K]              what to bring to the next check-up
 
 Names match case-insensitively, by a unique part of the name ("bed" finds "Change the bedsheets").
 Add --json to any read command for machine-readable output.
@@ -187,6 +197,54 @@ class Hearth:
         g = find([x for x in self.launch()["gates"] if not x["done"]], gate, "name", "open gate")
         return self.call("PATCH", f"/api/launch/gates/{g['id']}", {"done": self.today.isoformat()})
 
+    def kids(self) -> dict:
+        return self.call("GET", "/api/kids")
+
+    def kid(self, name: str | None) -> dict:
+        kids = self.kids()["kids"]
+        if name:
+            return find(kids, name, "name", "child")
+        if len(kids) == 1:
+            return kids[0]
+        raise Oops("Which child? Add --kid NAME." if kids else "No children yet. Add one with: kid NAME --born YYYY-MM-DD --sex boy|girl")
+
+    def add_kid(self, name: str, born: str, sex: str) -> dict:
+        return self.call("POST", "/api/kids", {"name": name, "born": born, "sex": sex})
+
+    def measure(self, kid: str | None, day: str | None, weight: float | None, length: float | None,
+                head: float | None, note: str) -> tuple[dict, dict]:
+        k = self.kid(kid)
+        row = self.call("POST", f"/api/kids/{k['id']}/growth", {"day": day, "weight": weight, "length": length,
+                                                                 "head": head, "note": note})
+        return k, row
+
+    def had(self, kid: str | None, item: str, day: str | None, extra: bool) -> tuple[dict, dict]:
+        k = self.kid(kid)
+        if extra:
+            return k, self.call("POST", f"/api/kids/{k['id']}/care", {"name": item, "day": day})
+        listed = [c for c in k["care"] if c["code"]]
+        starts = [c for c in listed if c["name"].lower().startswith(item.lower())]  # "2-month" isn't "12-month"
+        c = starts[0] if len(starts) == 1 else find(listed, item, "name", "check-up or vaccine")
+        body = {"day": day} if day else {}
+        return k, {**self.call("PUT", f"/api/kids/{k['id']}/care/{c['code']}", body), "name": c["name"]}
+
+    def first(self, kid: str | None, text: str, day: str | None) -> tuple[dict, dict]:
+        k = self.kid(kid)
+        return k, self.call("POST", f"/api/kids/{k['id']}/firsts", {"text": text, "day": day})
+
+    def seen(self, kid: str | None, text: str, day: str | None, was: str | None = None) -> tuple[dict, dict]:
+        k = self.kid(kid)
+        items = [i for c in k["milestones"]["checkpoints"] for i in c["items"]]
+        m = find(items, text, "text", "milestone")
+        if was:
+            f = find([f for f in k["firsts"] if not f["code"]], was, "text", "first")
+            return k, self.call("PATCH", f"/api/firsts/{f['id']}", {"code": m["code"], **({"day": day} if day else {})})
+        return k, self.call("POST", f"/api/kids/{k['id']}/firsts", {"code": m["code"], "day": day})
+
+    def ask(self, kid: str | None, text: str) -> tuple[dict, dict]:
+        k = self.kid(kid)
+        return k, self.call("POST", f"/api/kids/{k['id']}/questions", {"text": text})
+
     def got(self, text: str) -> dict:
         open_items = [i for i in self.state()["items"] if not i["done"]]
         item = find(open_items, text, "text", "supply item")
@@ -241,6 +299,51 @@ def show_launch(st: dict) -> list[str]:
     return lines
 
 
+def care_due(k: dict) -> list[dict]:
+    return [c for c in k["care"] if c["state"] in ("over", "due", "soon")]
+
+
+def show_kids(st: dict) -> list[str]:
+    lines = []
+    for k in st["kids"]:
+        lines += [f"{k['name']}, {k['age_text']} (born {k['born']})", "  Growth"]
+        for m, g in k["growth"].items():
+            p = g["latest"]
+            lines.append(f"    {m.capitalize():<7} {num(p['value'])} {g['unit']:<3} {p['label']} · {p['day']}" if p
+                         else f"    {m.capitalize():<7} not measured yet")
+            lines += [f"    ! {n}" for n in g["notes"]]
+        due = care_due(k)
+        later = [c for c in k["care"] if c["state"] == "later"][:2]
+        asking = [c for c in k["care"] if c["state"] == "check"]
+        lines.append("  Check-ups and vaccines")
+        lines += [f"    {c['label']:<14} {c['name']} ({c['due']})" for c in due + later]
+        if asking:
+            lines.append(f"    {len(asking)} earlier ones not ticked yet: {', '.join(c['name'] for c in asking)}")
+        cps = k["milestones"]["checkpoints"]
+        focus = next(c for c in cps if c["months"] == k["milestones"]["focus"])
+        lines.append(f"  Milestones: {focus['seen']} of {focus['total']} seen for {focus['label']}"
+                     + "".join(f", {c['seen']}/{c['total']} for {c['label']}" for c in cps if c["reached"] and c is not focus))
+        lines.append("  Firsts")
+        lines += [f"    {f['day']}  {f['text']} (at {f['age_text']})" for f in k["firsts"][:5]] or ["    none yet"]
+        lines.append("")
+    return lines[:-1] or ["No children yet. Add one with: kid NAME --born YYYY-MM-DD --sex boy|girl"]
+
+
+def show_prep(k: dict) -> list[str]:
+    p = k["prep"]
+    if not p:
+        return [f"{k['name']}: no check-ups left on the schedule."]
+    lines = [f"{k['name']}: {p['visit']} ({p['label'].lower()}, due {p['due']})", "", "Growth"]
+    lines += [f"  {g}" for g in p["growth"]] or ["  nothing measured yet"]
+    lines += ["", f"New since {p['since']}"]
+    lines += [f"  {f['day']}  {f['text']}" for f in p["seen"]] or ["  nothing logged"]
+    lines += ["", "Not seen yet (worth mentioning if you haven't noticed them)"]
+    lines += [f"  by {m['months']} months: {m['text']}" for m in p["not_seen"]] or ["  none"]
+    lines += ["", "Questions"]
+    lines += [f"  {q['text']}" for q in p["questions"]] or ["  none yet"]
+    return lines
+
+
 def run(h: Hearth, args) -> str:
     today = h.today
     if args.cmd == "brief":
@@ -250,15 +353,18 @@ def run(h: Hearth, args) -> str:
         orders = [r for r in sorted_orders(st["rhythms"], today) if r["status"]["state"] != "ok"]
         items = [i["text"] for i in st["items"] if not i["done"]]
         waits = sorted_waits(st.get("waits", []), today)
+        care = [{"child": k["name"], **c} for k in h.kids()["kids"] for c in care_due(k)]
         if args.json:
             return json.dumps({"today": today.isoformat(), "events": events, "orders": orders, "supply": items,
-                               "waiting": waits}, indent=2)
+                               "waiting": waits, "care": care}, indent=2)
+        kids = ["", "Check-ups and vaccines", *[f"  {c['label']:<14} {c['child']}: {c['name']}" for c in care]] if care else []
         return "\n".join([
             f"{today.strftime('%A %d %B')}, {st['place']}",
             "", "Today and tomorrow", *show_events(events, today),
             "", "Orders due", *show_orders(orders, members),
             "", "Supply run", *([f"  {t}" for t in items] or ["  empty"]),
             "", "Waiting on", *show_waits(waits, today),
+            *kids,
         ])
     if args.cmd == "events":
         events = h.events(args.days)
@@ -307,6 +413,32 @@ def run(h: Hearth, args) -> str:
     if args.cmd == "passed":
         g = h.passed(" ".join(args.name))
         return f"Passed: {g['name']} ({g['done']})"
+    if args.cmd == "kids":
+        st = h.kids()
+        return json.dumps(st, indent=2) if args.json else "\n".join(show_kids(st))
+    if args.cmd == "kid":
+        k = h.add_kid(" ".join(args.name), args.born, args.sex)
+        return f"Welcome, {k['name']} (born {k['born']})"
+    if args.cmd == "measure":
+        k, row = h.measure(args.kid, args.day, args.weight, args.length, args.head, args.note or "")
+        pts = h.kid(k["name"])["growth"]
+        got = [f"{m} {num(row[m])} {pts[m]['unit']} ({next(p['label'] for p in pts[m]['points'] if p['id'] == row['id'])})"
+               for m in ("weight", "length", "head") if row[m] is not None]
+        return f"{k['name']}, {row['day']}: " + ", ".join(got)
+    if args.cmd == "had":
+        k, c = h.had(args.kid, " ".join(args.item), args.day, args.extra)
+        return f"{k['name']}: {c['name']} done" + (f" {c['day']}" if c["day"] else "")
+    if args.cmd == "seen":
+        k, f = h.seen(args.kid, " ".join(args.text), args.day, args.was)
+        return f"{k['name']}: {f['text']} ({f['day']})"
+    if args.cmd == "ask":
+        k, q = h.ask(args.kid, " ".join(args.text))
+        return f"For {k['name']}'s next check-up: {q['text']}"
+    if args.cmd == "prep":
+        return "\n".join(show_prep(h.kid(args.kid)))
+    if args.cmd == "first":
+        k, f = h.first(args.kid, " ".join(args.text), args.day)
+        return f"{k['name']}: {f['text']} ({f['day']})"
     if args.cmd == "done":
         r = h.done(" ".join(args.name), args.by)
         return f"Done: {r['name']} (next in {r['every']} days)"
@@ -323,7 +455,7 @@ def run(h: Hearth, args) -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="hearth", description="Hearth from the terminal.")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("brief", "orders", "supply", "waiting", "launch"):
+    for name in ("brief", "orders", "supply", "waiting", "launch", "kids"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     ev = sub.add_parser("events")
     ev.add_argument("--days", type=int, default=7)
@@ -359,6 +491,35 @@ def parser() -> argparse.ArgumentParser:
     gate.add_argument("name", nargs="+")
     gate.add_argument("--due")
     sub.add_parser("passed").add_argument("name", nargs="+")
+    kid = sub.add_parser("kid")
+    kid.add_argument("name", nargs="+")
+    kid.add_argument("--born", required=True, help="YYYY-MM-DD")
+    kid.add_argument("--sex", required=True, choices=("boy", "girl"), help="picks the WHO growth curves")
+    measure = sub.add_parser("measure")
+    measure.add_argument("--weight", type=float, help="kg")
+    measure.add_argument("--length", type=float, help="cm")
+    measure.add_argument("--head", type=float, help="cm, head circumference")
+    measure.add_argument("--day", help="YYYY-MM-DD (default today)")
+    measure.add_argument("--note")
+    measure.add_argument("--kid")
+    had = sub.add_parser("had")
+    had.add_argument("item", nargs="+")
+    had.add_argument("--day", help="YYYY-MM-DD (default today)")
+    had.add_argument("--kid")
+    had.add_argument("--extra", action="store_true", help="something outside the schedule")
+    first = sub.add_parser("first")
+    first.add_argument("text", nargs="+")
+    first.add_argument("--day", help="YYYY-MM-DD (default today)")
+    first.add_argument("--kid")
+    seen = sub.add_parser("seen")
+    seen.add_argument("text", nargs="+")
+    seen.add_argument("--day", help="YYYY-MM-DD (default today)")
+    seen.add_argument("--kid")
+    seen.add_argument("--was", help="a first already logged that is this milestone")
+    ask = sub.add_parser("ask")
+    ask.add_argument("text", nargs="+")
+    ask.add_argument("--kid")
+    sub.add_parser("prep").add_argument("--kid")
     return p
 
 

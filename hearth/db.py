@@ -171,8 +171,16 @@ def new_id() -> str:
     return secrets.token_urlsafe(9)
 
 
+_last_ms = 0
+_ms_lock = threading.Lock()
+
+
 def now_ms() -> int:
-    return int(time.time() * 1000)
+    """Milliseconds since epoch, never the same twice: lists ordered by `at` keep the order things were added."""
+    global _last_ms
+    with _ms_lock:
+        _last_ms = max(int(time.time() * 1000), _last_ms + 1)
+        return _last_ms
 
 
 class Store:

@@ -652,3 +652,9 @@ def test_morning_brief_is_for_this_mac_only(tmp_path):
     (tmp_path / "brief.html").write_text("<p>Good morning</p>")
     assert "Good morning" in here.get("/control/brief").text
     assert TestClient(app, client=("192.168.1.20", 50000)).get("/control/brief").status_code == 404
+
+
+def test_now_ms_never_repeats():
+    from hearth.db import now_ms
+    stamps = [now_ms() for _ in range(1000)]  # far faster than one per millisecond
+    assert stamps == sorted(set(stamps))

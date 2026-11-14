@@ -15,7 +15,7 @@ from urllib.parse import quote
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import kids, launch, milestones
+from . import jobs, kids, launch, milestones, review
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
 from .control import ControlRoom
@@ -237,6 +237,28 @@ class HomeIn(BaseModel):
     address: str = Field(default="", max_length=300)
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
+
+
+class JobIn(BaseModel):
+    id: str | None = Field(default=None, max_length=40)
+    company: str = Field(min_length=1, max_length=60)
+    role: str = Field(default="", max_length=80)
+    stage: str = Field(default="Applied", min_length=1, max_length=60)
+    next: str = Field(default="", max_length=100)
+    next_day: str | None = Field(default=None, pattern=DATE)
+    applied: str | None = Field(default=None, pattern=DATE)  # default: today
+    note: str = Field(default="", max_length=200)
+
+
+class JobPatch(BaseModel):
+    company: str | None = Field(default=None, min_length=1, max_length=60)
+    role: str | None = Field(default=None, max_length=80)
+    stage: str | None = Field(default=None, min_length=1, max_length=60)
+    state: Literal["open", "offer", "closed"] | None = None
+    next: str | None = Field(default=None, max_length=100)
+    next_day: str | None = Field(default=None, pattern=DATE)
+    applied: str | None = Field(default=None, pattern=DATE)
+    note: str | None = Field(default=None, max_length=200)
 
 
 class ModeIn(BaseModel):
@@ -781,6 +803,41 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     def delete_gate(row_id: str):
         must(store.delete("gates", row_id) or None, "gate")
         return {"ok": True}
+
+    # ---------- Jobs: hiring processes. This Mac only, like Launch. ----------
+
+    @app.get("/api/jobs", dependencies=[Depends(local_only)])
+    def jobs_state():
+        return jobs.snapshot(store, datetime.now(settings.tz).date())
+
+    @app.post("/api/jobs", status_code=201, dependencies=[Depends(local_only)])
+    def add_job(body: JobIn):
+        return store.add_job(body.company.strip(), body.role.strip(), body.stage.strip(), body.applied or today(),
+                             body.next.strip(), body.next_day, body.note.strip(), body.id)
+
+    @app.patch("/api/jobs/{row_id}", dependencies=[Depends(local_only)])
+    def edit_job(row_id: str, body: JobPatch):
+        fields = body.model_dump(exclude_unset=True)
+        fields = {k: v.strip() if isinstance(v, str) and k not in ("next_day", "applied") else v for k, v in fields.items()}
+        if "state" in fields and fields["state"] != "open":
+            fields.setdefault("next_day", None)  # an offer or a close has no next date to chase
+        return must(store.update("jobs", row_id, {**fields, "touched": today()}), "job")
+
+    @app.delete("/api/jobs/{row_id}", dependencies=[Depends(local_only)])
+    def delete_job(row_id: str):
+        must(store.delete("jobs", row_id) or None, "job")
+        return {"ok": True}
+
+    # ---------- The Sunday review: what needs a look, gathered from everything above. This Mac only. ----------
+
+    @app.get("/api/review", dependencies=[Depends(local_only)])
+    async def weekly_review():
+        day = datetime.now(settings.tz).date()
+        try:
+            events = (await week(False))["events"]
+        except Exception:  # the review still helps without the calendar
+            events = []
+        return review.build(store, events, all_kids()["kids"], day)
 
     @app.get("/control/brief", dependencies=[Depends(local_only)])
     def morning_brief():

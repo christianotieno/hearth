@@ -20,6 +20,14 @@ just as if someone had tapped the button. Point it elsewhere with HEARTH_URL.
     goal NAME --target N --unit U --due YYYY-MM-DD   add a launch goal
     gate NAME [--due YYYY-MM-DD]     add a go/no-go gate
     passed GATE                 mark a gate passed today
+    review                      the Sunday review: chases, orders, jobs and goals that need a look, the week ahead
+                                (this Mac only)
+    jobs [--all]                job processes in flight, ones needing action first (--all: closed ones too)
+    apply COMPANY [--role R] [--stage S] [--next N] [--on D] [--day D]   start tracking a process
+    job COMPANY [--stage S] [--next N] [--on D|none] [--note N]   it moved: new stage, next step and date
+                                (no options: you checked in, so it isn't stale)
+    offer COMPANY               an offer came
+    closed COMPANY [--note WHY] the process ended
     kids                        the children: growth percentiles, check-ups and vaccines due, firsts
     kid NAME --born YYYY-MM-DD --sex boy|girl   add a child
     measure [--weight KG] [--length CM] [--head CM] [--day D] [--kid K]   log a measurement
@@ -45,6 +53,7 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from .config import load_settings
+from .status import events_between, order_status, sorted_orders, sorted_waits, wait_status  # noqa: F401 (re-exported)
 
 
 class Oops(Exception):
@@ -64,53 +73,6 @@ def find(rows: list[dict], query: str, key: str, what: str) -> dict:
     if not hits:
         raise Oops(f'No {what} matches "{query}".')
     raise Oops(f'"{query}" matches several {what}s: ' + ", ".join(r[key] for r in hits))
-
-
-def order_status(r: dict, today: date) -> dict:
-    """Same rules as the page (rhythmStatus in hearth.js)."""
-    if not r["last"]:
-        return {"state": "new", "left": None, "label": "not done yet"}
-    left = r["every"] - (today - date.fromisoformat(r["last"])).days
-    label = (f"{-left} day{'s' if left != -1 else ''} over" if left < 0 else "due today" if left == 0
-             else "due tomorrow" if left == 1 else f"in {left} days")
-    state = "over" if left < 0 else "soon" if left <= max(1, round(r["every"] * 0.2)) else "ok"
-    return {"state": state, "left": left, "label": label}
-
-
-RANK = {"over": 0, "new": 1, "soon": 2, "ok": 3}
-
-
-def wait_status(w: dict, today: date) -> dict:
-    """Same rules as the page (waitStatus in hearth.js)."""
-    if not w["chase"]:
-        return {"state": "ok", "left": None, "label": "no chase date"}
-    left = (date.fromisoformat(w["chase"]) - today).days
-    label = ("chase now" if left < 0 else "chase today" if left == 0 else "chase tomorrow" if left == 1
-             else f"chase in {left} days")
-    return {"state": "over" if left <= 0 else "soon" if left <= 2 else "ok", "left": left, "label": label}
-
-
-def sorted_waits(waits: list[dict], today: date) -> list[dict]:
-    out = [{**w, "status": wait_status(w, today)} for w in waits]
-    return sorted(out, key=lambda w: ({"over": 0, "soon": 1, "ok": 2}[w["status"]["state"]], w["since"]))
-
-
-def sorted_orders(rhythms: list[dict], today: date) -> list[dict]:
-    out = [{**r, "status": order_status(r, today)} for r in rhythms]
-    return sorted(out, key=lambda r: (RANK[r["status"]["state"]], r["status"]["left"] or 0))
-
-
-def events_between(events: list[dict], first: date, last: date) -> list[dict]:
-    """Events that touch any day from first to last, inclusive (all-day ends are exclusive)."""
-    out = []
-    for e in events:
-        start = date.fromisoformat(e["start"][:10])
-        end = date.fromisoformat(e["end"][:10])
-        if e["allDay"]:
-            end -= timedelta(days=1)
-        if start <= last and end >= first:
-            out.append(e)
-    return out
 
 
 def when(e: dict, today: date) -> str:
@@ -197,6 +159,24 @@ class Hearth:
     def passed(self, gate: str) -> dict:
         g = find([x for x in self.launch()["gates"] if not x["done"]], gate, "name", "open gate")
         return self.call("PATCH", f"/api/launch/gates/{g['id']}", {"done": self.today.isoformat()})
+
+    def jobs(self) -> dict:
+        return self.call("GET", "/api/jobs")
+
+    def find_job(self, name: str, open_only: bool = True) -> dict:
+        rows = [j for j in self.jobs()["jobs"] if not open_only or j["state"] != "closed"]
+        return find(rows, name, "label", "job")
+
+    def apply(self, company: str, role: str, stage: str, next: str, on: str | None, day: str | None) -> dict:
+        return self.call("POST", "/api/jobs", {"company": company, "role": role, "stage": stage, "next": next,
+                                               "next_day": on, "applied": day or self.today.isoformat()})
+
+    def move_job(self, name: str, fields: dict) -> dict:
+        j = self.find_job(name)
+        return self.call("PATCH", f"/api/jobs/{j['id']}", fields)
+
+    def review(self) -> dict:
+        return self.call("GET", "/api/review")
 
     def kids(self) -> dict:
         return self.call("GET", "/api/kids")
@@ -303,6 +283,50 @@ def show_launch(st: dict) -> list[str]:
         lines.append(f"  [{mark}] {g['name']}{when}")
     if not st["gates"]:
         lines.append("  none")
+    return lines
+
+
+def show_jobs(st: dict, everything: bool) -> list[str]:
+    rows = [j for j in st["jobs"] if everything or j["state"] != "closed"]
+    lines = []
+    for j in rows:
+        nxt = f" → {j['next']}" if j["next"] else ""
+        when = f" ({j['next_day']})" if j["next_day"] and j["status"]["state"] not in ("ok",) else ""
+        lines.append(f"  {j['status']['label']:<20} {j['label']}: {j['stage']}{nxt}{when}")
+    lines = lines or ["  none"]
+    return lines + ["", f"Applied this week: {st['applied_this_week']}"]
+
+
+def short_day(iso: str) -> str:
+    d = date.fromisoformat(iso[:10])
+    return d.strftime("%a %d %b")
+
+
+def show_review(r: dict) -> list[str]:
+    def section(title: str, rows: list[str], empty: str) -> list[str]:
+        return ["", title, *(rows or [f"  {empty}"])]
+
+    monday = date.fromisoformat(r["week_start"])
+    n = r["needs"]
+    j = r["jobs"]
+    lines = [f"Week of {monday.day} {monday.strftime('%B')}: "
+             + (f"{n} thing{'s' if n != 1 else ''} need{'s' if n == 1 else ''} a look" if n else "nothing needs a look")]
+    lines += section("Chase", [f"  {c['label']:<16} {c['who']}: {c['text']} · {c['days']}d" for c in r["chase"]], "nothing overdue")
+    lines += section("Standing orders behind", [f"  {o['label']:<14} {o['name']} · every {o['every']}d" for o in r["orders"]], "all on time")
+    lines += section("Jobs", [
+        *([f"  Applied this week ({len(j['applied'])}): " + ", ".join(j["applied"])] if j["applied"] else ["  No applications this week"]),
+        *[f"  Moved: {m['label']}, now {m['stage']}" for m in j["moved"]],
+        *[f"  Update: {u['label']} ({u['stage']}) · {u['status']}" for u in j["update"]],
+        *[f"  Next: {short_day(a['day'])}  {a['label']}: {a['next'] or 'next step'}" for a in j["ahead"]],
+    ], "")
+    lines += section("Launch goals", [f"  {g['name']}: {g['label']}" + ("" if g["week"] else " · nothing logged this week")
+                                      for g in r["goals"]], "all on pace")
+    lines += section("Gates", [f"  {'Overdue' if g['late'] else 'By'} {g['due']}  {g['name']}" for g in r["gates"]], "none due in 30 days")
+    if r["care"]:
+        lines += section("Check-ups and vaccines", [f"  {c['label']:<14} {c['child']}: {c['name']}" for c in r["care"]], "")
+    lines += section("The week ahead", [
+        f"  {short_day(e['start'])}{'' if e['allDay'] else ' ' + e['start'][11:16]}  {e['title']}" for e in r["ahead"]],
+        "nothing on the calendar")
     return lines
 
 
@@ -420,6 +444,32 @@ def run(h: Hearth, args) -> str:
     if args.cmd == "passed":
         g = h.passed(" ".join(args.name))
         return f"Passed: {g['name']} ({g['done']})"
+    if args.cmd == "review":
+        r = h.review()
+        return json.dumps(r, indent=2) if args.json else "\n".join(show_review(r))
+    if args.cmd == "jobs":
+        st = h.jobs()
+        return json.dumps(st, indent=2) if args.json else "\n".join(show_jobs(st, args.all))
+    if args.cmd == "apply":
+        j = h.apply(" ".join(args.company), args.role or "", args.stage, args.next or "", args.on, args.day)
+        return f"Tracking {j['company']}: {j['stage']}" + (f", next {j['next']}" if j["next"] else "") + \
+            (f" on {j['next_day']}" if j["next_day"] else "")
+    if args.cmd == "job":
+        fields = {k: v for k, v in (("stage", args.stage), ("next", args.next), ("note", args.note)) if v is not None}
+        if args.on is not None:
+            fields["next_day"] = None if args.on.lower() == "none" else args.on
+        j = h.move_job(" ".join(args.company), fields)
+        if not fields:
+            return f"Checked in: {j['company']}"
+        return f"{j['company']}: {j['stage']}" + (f", next {j['next']}" if j["next"] else "") + \
+            (f" on {j['next_day']}" if j["next_day"] else "")
+    if args.cmd == "offer":
+        j = h.move_job(" ".join(args.company), {"state": "offer", "stage": "Offer"})
+        return f"Offer from {j['company']}!"
+    if args.cmd == "closed":
+        fields = {"state": "closed", **({"note": args.note} if args.note else {})}
+        j = h.move_job(" ".join(args.company), fields)
+        return f"Closed: {j['company']}"
     if args.cmd == "kids":
         st = h.kids()
         return json.dumps(st, indent=2) if args.json else "\n".join(show_kids(st))
@@ -465,7 +515,7 @@ def run(h: Hearth, args) -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="hearth", description="Hearth from the terminal.")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("brief", "orders", "supply", "waiting", "launch", "kids"):
+    for name in ("brief", "orders", "supply", "waiting", "launch", "kids", "review"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     ev = sub.add_parser("events")
     ev.add_argument("--days", type=int, default=7)
@@ -501,6 +551,26 @@ def parser() -> argparse.ArgumentParser:
     gate.add_argument("name", nargs="+")
     gate.add_argument("--due")
     sub.add_parser("passed").add_argument("name", nargs="+")
+    jobs = sub.add_parser("jobs")
+    jobs.add_argument("--all", action="store_true", help="closed processes too")
+    jobs.add_argument("--json", action="store_true")
+    apply = sub.add_parser("apply")
+    apply.add_argument("company", nargs="+")
+    apply.add_argument("--role")
+    apply.add_argument("--stage", default="Applied")
+    apply.add_argument("--next", help="the next step")
+    apply.add_argument("--on", help="YYYY-MM-DD of the next step")
+    apply.add_argument("--day", help="YYYY-MM-DD you applied (default today)")
+    job = sub.add_parser("job")
+    job.add_argument("company", nargs="+")
+    job.add_argument("--stage")
+    job.add_argument("--next", help="the next step")
+    job.add_argument("--on", help="YYYY-MM-DD of the next step, or 'none'")
+    job.add_argument("--note")
+    sub.add_parser("offer").add_argument("company", nargs="+")
+    closed = sub.add_parser("closed")
+    closed.add_argument("company", nargs="+")
+    closed.add_argument("--note", help="why it ended")
     kid = sub.add_parser("kid")
     kid.add_argument("name", nargs="+")
     kid.add_argument("--born", required=True, help="YYYY-MM-DD")

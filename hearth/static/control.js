@@ -1,5 +1,5 @@
 "use strict";
-/* Personal control room: GitHub, messages and social accounts. Served only to the Mac Hearth runs on. */
+/* Personal control room: launch goals, jobs, the Sunday review, GitHub, messages and social accounts. Served only to the Mac Hearth runs on. */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = n => String(n).padStart(2, "0");
@@ -509,6 +509,106 @@ $("#gate-form").addEventListener("submit", async e => {
   try { await call("POST", "/api/launch/gates", { name: $("#gt-name").value.trim(), due: $("#gt-due").value || null }); e.target.reset(); await loadLaunch(); } catch { toast("That didn't save. Try again."); }
 });
 
+/* ---------- Jobs ---------- */
+let jobsState = null;
+async function loadJobs() {
+  try { jobsState = await call("GET", "/api/jobs"); renderJobs(); } catch { $("#joblist").innerHTML = `<li class="note">Can't load the jobs.</li>`; }
+}
+function renderJobs() {
+  const all = jobsState.jobs, live = all.filter(j => j.state !== "closed"), closed = all.filter(j => j.state === "closed");
+  const act = live.filter(j => ["over", "due", "stale"].includes(j.status.state)).length;
+  $("#nav-jobs").textContent = act || ""; $("#nav-jobs").className = `count ${act ? "hot" : ""}`;
+  $("#jb-hint").textContent = `${plural(jobsState.applied_this_week, "application")} this week`;
+  $("#joblist").innerHTML = live.length ? live.map(j => `
+    <li class="r" data-state="${j.status.state}" data-id="${esc(j.id)}">
+      <div><div class="r-head"><span class="r-name">${esc(j.label)}</span></div>
+        <div class="r-meta"><span class="j-stage">${esc(j.stage)}</span>${j.next ? ` → ${esc(j.next)}` : ""}${j.next_day ? ` · ${fmtDay(j.next_day)}` : ""}${j.note ? ` · ${esc(j.note)}` : ""}</div></div>
+      <div class="r-actions">
+        <span class="pill">${esc(j.status.label)}</span>
+        <button class="rbtn" type="button" data-act="move">Update…</button>
+        ${j.state === "open" ? `<button class="rbtn" type="button" data-act="offer">Offer</button>` : ""}
+        <button class="rbtn ghost" type="button" data-act="close" aria-label="Close ${esc(j.label)}" title="The process ended">Closed</button>
+      </div>
+    </li>`).join("") : `<li class="note">No processes yet. Add one below, or from the terminal: apply COMPANY --stage "Recruiter call".</li>`;
+  $("#jb-closed-sum").textContent = closed.length ? `Closed (${closed.length})` : "Closed";
+  $("#jobs-closed").innerHTML = closed.length ? closed.map(j => `
+    <li class="item" data-id="${esc(j.id)}"><span class="j-closed">${esc(j.label)}<span class="small">${esc(j.stage)}${j.note ? ` · ${esc(j.note)}` : ""} · ${fmtDay(j.touched)}</span></span>
+      <button class="rbtn ghost" type="button" data-act="reopen">Reopen</button></li>`).join("") : `<li class="note">None closed yet.</li>`;
+}
+async function moveJob(id, fields, msg) {
+  await call("PATCH", `/api/jobs/${id}`, fields); if (msg) toast(msg); await loadJobs(); loadReview();
+}
+$("#joblist").addEventListener("click", async e => {
+  const btn = e.target.closest("button"); if (!btn || !btn.dataset.act) return;
+  const li = btn.closest(".r"), j = jobsState.jobs.find(x => x.id === li.dataset.id); if (!j) return;
+  try {
+    if (btn.dataset.act === "move") {
+      const open = li.querySelector(".la-log");
+      if (open) return open.remove();
+      li.insertAdjacentHTML("beforeend", `<form class="la-log j-move">
+        <input type="text" name="stage" maxlength="60" value="${esc(j.stage)}" aria-label="Stage" required>
+        <input type="text" name="next" maxlength="100" value="${esc(j.next)}" placeholder="Next step" aria-label="Next step">
+        <input type="date" name="day" value="${esc(j.next_day || "")}" aria-label="Date of the next step">
+        <button class="rbtn" type="submit">Save</button></form>`);
+      li.querySelector(".j-move input[name=next]").focus();
+    } else if (btn.dataset.act === "offer") await moveJob(j.id, { state: "offer", stage: "Offer" }, `Offer from ${j.company}!`);
+    else if (btn.dataset.act === "close") {
+      if (!btn.classList.contains("armed")) { btn.classList.add("armed"); btn.textContent = "Close it?"; setTimeout(() => { btn.classList.remove("armed"); btn.textContent = "Closed"; }, 3000); return; }
+      await moveJob(j.id, { state: "closed" }, `Closed: ${j.company}`);
+    }
+  } catch { toast("That didn't save. Try again."); }
+});
+$("#joblist").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, id = f.closest(".r").dataset.id;
+  try { await moveJob(id, { stage: f.stage.value.trim(), next: f.next.value.trim(), next_day: f.day.value || null }); } catch { toast("That didn't save. Try again."); }
+});
+$("#jobs-closed").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act=reopen]"); if (!btn) return;
+  try { await moveJob(btn.closest(".item").dataset.id, { state: "open" }); } catch { toast("That didn't save. Try again."); }
+});
+$("#job-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    await call("POST", "/api/jobs", { company: $("#j-company").value.trim(), role: $("#j-role").value.trim(), stage: $("#j-stage").value.trim() || "Applied" });
+    e.target.reset(); await loadJobs(); loadReview();
+  } catch { toast("That didn't save. Try again."); }
+});
+
+/* ---------- Sunday review ---------- */
+async function loadReview() {
+  try { renderReview(await call("GET", "/api/review")); } catch { $("#rv").innerHTML = `<p class="note">Can't gather the review.</p>`; }
+}
+function rvBlock(title, rows, empty) {
+  return `<div class="rv-block"><div class="sub-head"><span class="label">${esc(title)}</span>${rows.length ? `<span class="hint">${rows.length}</span>` : ""}</div>
+    ${rows.length ? `<ul class="list rv-list">${rows.join("")}</ul>` : `<p class="rv-empty">${esc(empty)}</p>`}</div>`;
+}
+const rvRow = (main, side, hot) => `<li class="rv-row${hot ? " hot" : ""}"><span>${main}</span>${side ? `<span class="rv-side">${side}</span>` : ""}</li>`;
+function renderReview(r) {
+  const n = r.needs;
+  $("#nav-review").textContent = n || ""; $("#nav-review").className = `count ${n ? "hot" : ""}`;
+  $("#rv-hint").textContent = n ? `${n} to look at` : "All clear";
+  $("#rv-sub").textContent = `Week of ${fmtDay(r.week_start)}: what needs a look before it turns over`;
+  const j = r.jobs, when = e => new Date(e.allDay ? `${e.start.slice(0, 10)}T12:00` : e.start);
+  const jobRows = [
+    rvRow(j.applied.length ? `Applied: ${esc(j.applied.join(", "))}` : "No applications this week", plural(j.applied.length, "application"), !j.applied.length),
+    ...j.moved.map(m => rvRow(`${esc(m.label)} moved`, esc(m.stage))),
+    ...j.update.map(u => rvRow(`Update ${esc(u.label)} <span class="small">${esc(u.stage)}</span>`, esc(u.status), true)),
+    ...j.ahead.map(a => rvRow(`${esc(a.label)}: ${esc(a.next || "next step")}`, fmtDay(a.day))),
+  ];
+  $("#rv").innerHTML = [
+    rvBlock("Chase", r.chase.map(c => rvRow(`<b>${esc(c.who)}</b>: ${esc(c.text)}`, `${esc(c.label)} · ${c.days}d`, true)), "No chases overdue."),
+    rvBlock("Standing orders behind", r.orders.map(o => rvRow(esc(o.name), esc(o.label), true)), "Every standing order is on time."),
+    rvBlock("Jobs", jobRows, ""),
+    rvBlock("Launch", [
+      ...r.goals.map(g => rvRow(esc(g.name), esc(g.week ? g.label : `${g.label} · nothing logged this week`), true)),
+      ...r.gates.map(g => rvRow(`Gate: ${esc(g.name)}`, `${g.late ? "Overdue · " : "By "}${fmtDay(g.due)}`, g.late)),
+    ], "Goals on pace, no gates due in the next 30 days."),
+    ...(r.care.length ? [rvBlock("Check-ups and vaccines", r.care.map(c => rvRow(`${esc(c.child)}: ${esc(c.name)}`, esc(c.label))), "")] : []),
+    rvBlock("The week ahead", r.ahead.map(e => rvRow(esc(e.title), `${when(e).toLocaleDateString([], { weekday: "short", day: "numeric" })}${e.allDay ? "" : ` ${hm(when(e))}`}`)), "Nothing on the calendar yet. Add next week's dates."),
+  ].join("") + `<p class="note rv-foot">Then read the <a href="#plan">Command Centre</a> and update anything that changed.</p>`;
+}
+
 /* ---------- Load ---------- */
 async function load(refresh = false) {
   try {
@@ -523,9 +623,10 @@ $("#refresh").addEventListener("click", () => { toast("Refreshing every source�
 const navLinks = [...document.querySelectorAll("nav a[href^='#']")];
 addEventListener("scroll", () => {
   let on = "launch";
-  for (const id of ["social", "messages", "network", "plan", "aoc", "fitness", "health", "github"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
+  for (const id of ["social", "messages", "network", "plan", "review", "aoc", "fitness", "health", "github", "jobs"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }, { passive: true });
-load(); loadLaunch();
-setInterval(() => { load(); loadLaunch(); }, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); loadLaunch(); } });
+const loadMine = () => { loadLaunch(); loadJobs(); loadReview(); };
+load(); loadMine();
+setInterval(() => { load(); loadMine(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); loadMine(); } });

@@ -28,6 +28,12 @@ uv run python -m hearth.cli first "First bath"          # a first that's on no c
 uv run python -m hearth.cli launch                      # personal goals and gates (on the mini only)
 uv run python -m hearth.cli log ddia 2 --note "ch 3-4"
 uv run python -m hearth.cli passed "PR application"
+uv run python -m hearth.cli review                      # the Sunday review (on the mini only)
+uv run python -m hearth.cli jobs                        # job processes, ones needing action first (on the mini only)
+uv run python -m hearth.cli apply Ebury --role "Backend" --next "Recruiter call" --on 2026-11-25
+uv run python -m hearth.cli job condukt --stage "Final round" --next "Onsite" --on 2026-12-02
+uv run python -m hearth.cli closed velv --note "Role filled"
+uv run python -m hearth.cli offer condukt
 ```
 
 Add `--json` to read commands when you need the full rows. If the CLI can't do something, add a command to `hearth/cli.py` (with a test in `tests/test_cli.py`) rather than writing to the database by hand. Never edit `data/hearth.db` while the service is running.

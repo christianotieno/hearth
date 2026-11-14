@@ -1,4 +1,4 @@
-"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, the children's growth and care, event checklists, found places and venues."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, job processes, the children's growth and care, event checklists, found places and venues."""
 
 import json
 import secrets
@@ -62,6 +62,19 @@ CREATE TABLE IF NOT EXISTS gates (
     due  TEXT,                  -- YYYY-MM-DD it should pass by; NULL = no date
     done TEXT,                  -- YYYY-MM-DD it passed; NULL = not yet
     at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id       TEXT PRIMARY KEY,
+    company  TEXT NOT NULL,
+    role     TEXT NOT NULL DEFAULT '',
+    stage    TEXT NOT NULL,     -- where it stands, in your words: 'Applied', 'Recruiter call', 'Code review'
+    state    TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'offer', 'closed')),
+    next     TEXT NOT NULL DEFAULT '',  -- the next step: 'Python code review', 'Wait for feedback'
+    next_day TEXT,              -- YYYY-MM-DD of the next step; NULL = no date
+    applied  TEXT NOT NULL,     -- YYYY-MM-DD the process started
+    touched  TEXT NOT NULL,     -- YYYY-MM-DD it last moved: a quiet process goes stale from here
+    note     TEXT NOT NULL DEFAULT '',
+    at       INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS kids (
     id    TEXT PRIMARY KEY,
@@ -161,6 +174,7 @@ TABLES = {
     "waits": ("text", "who", "since", "chase"),
     "goals": ("name", "unit", "target", "start", "due"),
     "gates": ("name", "due", "done"),
+    "jobs": ("company", "role", "stage", "state", "next", "next_day", "applied", "touched", "note"),
     "kids": ("name", "born", "sex"),
     "firsts": ("day", "text", "code"),
     "questions": ("text", "asked"),
@@ -293,6 +307,19 @@ class Store:
     def add_gate(self, name: str, due: str | None, row_id: str | None = None) -> dict:
         row = {"id": row_id or new_id(), "name": name, "due": due, "done": None, "at": now_ms()}
         self._write("INSERT OR REPLACE INTO gates (id, name, due, done, at) VALUES (:id, :name, :due, :done, :at)", row)
+        return row
+
+    # ---------- Jobs: the hiring processes in flight (personal, /control only) ----------
+
+    def jobs(self) -> list[dict]:
+        return self._rows("SELECT * FROM jobs ORDER BY at")
+
+    def add_job(self, company: str, role: str, stage: str, applied: str, next: str = "", next_day: str | None = None,
+                note: str = "", row_id: str | None = None) -> dict:
+        row = {"id": row_id or new_id(), "company": company, "role": role, "stage": stage, "state": "open",
+               "next": next, "next_day": next_day, "applied": applied, "touched": applied, "note": note, "at": now_ms()}
+        self._write("INSERT OR REPLACE INTO jobs (id, company, role, stage, state, next, next_day, applied, touched, note, at) "
+                    "VALUES (:id, :company, :role, :stage, :state, :next, :next_day, :applied, :touched, :note, :at)", row)
         return row
 
     # ---------- Children: growth, check-ups and vaccines, firsts (shared with the household) ----------

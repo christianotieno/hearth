@@ -575,6 +575,31 @@ form.add #g-target { width: 80px; flex: none; }
 form.add #g-unit { flex: 0 1 110px; }
 @media (max-width: 640px) { .launch .r { grid-template-columns: minmax(0, 1fr); } .launch .r-actions { grid-row: auto; flex-wrap: wrap; } }
 
+/* ---------- Jobs and the Sunday review (control room) ---------- */
+.jobs .r[data-state="due"] .pill { color: var(--amber); border-color: rgb(var(--amber-rgb) / .35); background: var(--amber-soft); }
+.jobs .r[data-state="soon"] .pill { color: var(--copper); border-color: rgb(var(--copper-rgb) / .4); }
+.jobs .r[data-state="stale"] .pill { color: var(--amber); border-color: rgb(var(--amber-rgb) / .35); }
+.jobs .r[data-state="offer"] .pill { color: var(--copper); border-color: var(--copper); background: rgb(var(--copper-rgb) / .12); }
+.jobs .j-stage { color: var(--dim); font-weight: 600; }
+.jobs .la-log { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }
+.jobs .la-log input { background: rgb(0 0 0 / .3); border: 1px solid var(--line-strong); padding: 5px 8px; min-width: 0; color: var(--ink); flex: 1 1 120px; }
+.jobs .la-log input[type="date"] { flex: 0 0 auto; font-family: var(--num); }
+.jobs-closed .item { justify-content: space-between; }
+.j-closed { display: grid; color: var(--faint); }
+.j-closed .small { font-size: 12px; }
+.rv-block + .rv-block { margin-top: 16px; }
+.rv-list { margin-top: 6px; }
+.rv-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.rv-row:first-child { border-top: 0; }
+.rv-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.rv-row .small { color: var(--faint); font-size: 12px; margin-left: 4px; }
+.rv-side { font-family: var(--num); font-size: 12px; color: var(--faint); white-space: nowrap; }
+.rv-row.hot .rv-side { color: var(--amber); }
+.rv-empty { margin: 6px 0 0; font-size: 13px; color: var(--faint); }
+.rv-foot { margin-top: 16px; }
+.rv-foot a { color: var(--copper); }
+@media (max-width: 640px) { .jobs .r { grid-template-columns: minmax(0, 1fr); } .jobs .r-actions { grid-row: auto; flex-wrap: wrap; } .rv-row { flex-wrap: wrap; } }
+
 /* ---------- Children: growth, care and firsts (shared page) ---------- */
 .kids { display: grid; gap: 18px; margin-top: 18px; scroll-margin-top: 20px; }
 .kids:empty { display: none; }

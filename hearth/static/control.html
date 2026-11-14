@@ -22,6 +22,8 @@
     <span class="label">Control room</span>
     <a href="/"><svg viewBox="0 0 16 16"><path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7"/></svg>Home overview</a>
     <a href="#launch"><svg viewBox="0 0 16 16"><path d="M8 1.5c2.5 1.8 3.5 4.5 3 8l-1.5 2h-3L5 9.5c-.5-3.5.5-6.2 3-8z"/><circle cx="8" cy="6" r="1.2"/><path d="M5.2 9.8 3 12.5l2.5.3M10.8 9.8l2.2 2.7-2.5.3M7 13.5l1 1.5 1-1.5"/></svg>Launch<span class="count" id="nav-launch"></span></a>
+    <a href="#review"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11.5"/><path d="M2.5 5.5h11M5.5 1v3M10.5 1v3M5 8.5l1.5 1.5L10 7"/></svg>Sunday review<span class="count" id="nav-review"></span></a>
+    <a href="#jobs"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="9"/><path d="M5.5 4.5v-2h5v2M1.5 8.5h13"/></svg>Jobs<span class="count" id="nav-jobs"></span></a>
     <a href="#plan"><svg viewBox="0 0 16 16"><rect x="2.5" y="1.5" width="11" height="13"/><path d="M5 5h6M5 8h6M5 11h4"/></svg>Command Centre</a>
     <a href="/control/brief"><svg viewBox="0 0 16 16"><path d="M1.5 11.5h13M4.5 11.5a3.5 3.5 0 0 1 7 0M8 3.5v2M3 6l1.2 1.2M13 6l-1.2 1.2"/></svg>Morning brief</a>
     <a href="#github" class="on"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="5.5" r="1.6"/><path d="M4 5.1v5.8M12 7.1c0 3-8 1.5-8 3.8"/></svg>GitHub<span class="count" id="nav-gh"></span></a>
@@ -81,6 +83,19 @@
             </form>
           </details>
         </section>
+        <section class="panel" id="jobs" aria-labelledby="jb-h">
+          <div class="panel-head"><div><span class="label">Control / Jobs</span><h2 id="jb-h">Jobs / Pipeline.</h2><p class="panel-sub">Every process in flight, with its next step</p></div><span class="hint" id="jb-hint"></span></div>
+          <ul class="rhythms jobs" id="joblist"><li class="note">Loading jobs…</li></ul>
+          <details class="la-add"><summary class="linkish hint">Add a process</summary>
+            <form class="add" id="job-form">
+              <input type="text" id="j-company" placeholder="Company" aria-label="Company" maxlength="60" required>
+              <input type="text" id="j-role" placeholder="Role (optional)" aria-label="Role" maxlength="80">
+              <input type="text" id="j-stage" placeholder="Applied" aria-label="Stage" maxlength="60">
+              <button class="rbtn" type="submit">Add</button>
+            </form>
+          </details>
+          <details class="la-add"><summary class="linkish hint" id="jb-closed-sum">Closed</summary><ul class="list jobs-closed" id="jobs-closed"></ul></details>
+        </section>
         <section class="panel" id="github" aria-labelledby="gh-h">
           <div class="panel-head"><div><span class="label">Control / Code</span><h2 id="gh-h">GitHub / Activity.</h2><p class="panel-sub" id="gh-sub">Contributions in the last year</p></div><span class="hint" id="gh-hint"></span></div>
           <div id="gh"><p class="note">Loading GitHub…</p></div>
@@ -99,6 +114,10 @@
         </section>
       </div>
       <div class="col">
+        <section class="panel" id="review" aria-labelledby="rv-h">
+          <div class="panel-head"><div><span class="label">Control / Review</span><h2 id="rv-h">Sunday / Review.</h2><p class="panel-sub" id="rv-sub">What needs a look before the week turns over</p></div><span class="hint" id="rv-hint"></span></div>
+          <div id="rv"><p class="note">Gathering the week…</p></div>
+        </section>
         <section class="panel" id="plan" aria-labelledby="plan-h">
           <div class="panel-head"><div><span class="label">Control / Plan</span><h2 id="plan-h">Command / Centre.</h2><p class="panel-sub">Priorities, money, jobs and papers. Read it on Sundays.</p></div></div>
           <p class="note">The plan lives in a Claude doc. The dates, replies you're waiting on and recurring jobs from it are on the home page.</p>

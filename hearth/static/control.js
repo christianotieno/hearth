@@ -593,6 +593,7 @@ function renderReview(r) {
   const jobRows = [
     rvRow(j.applied.length ? `Applied: ${esc(j.applied.join(", "))}` : "No applications this week", plural(j.applied.length, "application"), !j.applied.length),
     ...j.moved.map(m => rvRow(`${esc(m.label)} moved`, esc(m.stage))),
+    ...(j.closed.length ? [rvRow(`Closed: ${esc(j.closed.join(", "))}`, "")] : []),
     ...j.update.map(u => rvRow(`Update ${esc(u.label)} <span class="small">${esc(u.stage)}</span>`, esc(u.status), true)),
     ...j.ahead.map(a => rvRow(`${esc(a.label)}: ${esc(a.next || "next step")}`, fmtDay(a.day))),
   ];

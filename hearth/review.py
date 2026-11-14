@@ -35,8 +35,9 @@ def build(store, events: list[dict], kids: list[dict], today: date) -> dict:
     week_end = today + timedelta(days=7)
     job_part = {
         "applied": [j["label"] for j in js if j["applied"] >= monday.isoformat()],
-        "moved": [{"label": j["label"], "stage": j["stage"]} for j in js
-                  if j["touched"] >= monday.isoformat() and j["applied"] < monday.isoformat()],
+        "moved": [{"label": j["label"], "stage": j["stage"]} for j in js if j["state"] != "closed"
+                  and j["touched"] >= monday.isoformat() and j["applied"] < monday.isoformat()],
+        "closed": [j["label"] for j in js if j["state"] == "closed" and j["touched"] >= monday.isoformat()],
         "update": [{"label": j["label"], "stage": j["stage"], "status": j["status"]["label"]} for j in js
                    if j["status"]["state"] in ("over", "stale")],
         "ahead": [{"label": j["label"], "next": j["next"], "day": j["next_day"]} for j in js

@@ -316,6 +316,7 @@ def show_review(r: dict) -> list[str]:
     lines += section("Jobs", [
         *([f"  Applied this week ({len(j['applied'])}): " + ", ".join(j["applied"])] if j["applied"] else ["  No applications this week"]),
         *[f"  Moved: {m['label']}, now {m['stage']}" for m in j["moved"]],
+        *([f"  Closed: {', '.join(j['closed'])}"] if j["closed"] else []),
         *[f"  Update: {u['label']} ({u['stage']}) · {u['status']}" for u in j["update"]],
         *[f"  Next: {short_day(a['day'])}  {a['label']}: {a['next'] or 'next step'}" for a in j["ahead"]],
     ], "")

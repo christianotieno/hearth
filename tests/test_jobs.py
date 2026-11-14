@@ -81,12 +81,15 @@ def test_review_gathers_what_needs_a_look(h):
     h.call("POST", "/api/rhythms", {"name": "Easy run", "every": 2, "last": "2026-01-01"})
     h.call("POST", "/api/jobs", {"company": "Ebury", "applied": "2026-10-01"})  # touched then: stale by now
     h.call("POST", "/api/jobs", {"company": "Fresh", "applied": date.today().isoformat()})
+    old = h.call("POST", "/api/jobs", {"company": "Coverflex", "applied": "2026-10-01"})
+    h.call("PATCH", f"/api/jobs/{old['id']}", {"state": "closed"})
     h.call("POST", "/api/launch/gates", {"name": "PR filed", "due": "2026-11-01"})
     r = h.review()
     assert [c["who"] for c in r["chase"]] == ["Embassy"]
     assert [o["name"] for o in r["orders"]] == ["Easy run"]
     assert [u["label"] for u in r["jobs"]["update"]] == ["Ebury"]
     assert "Fresh" in r["jobs"]["applied"]
+    assert r["jobs"]["closed"] == ["Coverflex"] and r["jobs"]["moved"] == []
     assert r["gates"][0]["late"] is True
     assert r["needs"] >= 4
     text = cli(h, "review")

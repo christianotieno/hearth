@@ -123,6 +123,8 @@ def test_parse_events_expands_recurrence_and_all_day():
 def test_parse_calendars():
     cals = parse_calendars("Christian=https://a/x.ics; Family=https://b/y.ics;broken")
     assert [(c.label, c.url) for c in cals] == [("Christian", "https://a/x.ics"), ("Family", "https://b/y.ics")]
+    home = parse_calendars("Home=webcal://p12-caldav.icloud.com/published/2/abc")
+    assert home[0].url == "https://p12-caldav.icloud.com/published/2/abc"
 
 
 def test_places_finds_once_and_falls_back(tmp_path, monkeypatch):

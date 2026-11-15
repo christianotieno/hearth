@@ -59,8 +59,11 @@ def parse_calendars(value: str) -> list[Calendar]:
         if "=" not in chunk:
             continue
         label, url = chunk.split("=", 1)
-        if label.strip() and url.strip():
-            calendars.append(Calendar(label.strip(), url.strip()))
+        url = url.strip()
+        if url.lower().startswith("webcal://"):  # iCloud's public calendar links: the same feed over https
+            url = "https://" + url[len("webcal://"):]
+        if label.strip() and url:
+            calendars.append(Calendar(label.strip(), url))
     return calendars
 
 

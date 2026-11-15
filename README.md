@@ -40,6 +40,8 @@ Add one or more to `.env`:
 HEARTH_CALENDARS=Christian=https://calendar.google.com/calendar/ical/.../basic.ics;Family=https://...
 ```
 
+An iCloud calendar works too: in the Calendar app, Control-click the calendar → **Share Calendar…** → tick **Public Calendar** → copy the `webcal://` link and add it the same way (`Home=webcal://...`).
+
 Treat these addresses like passwords: anyone who has one can read that calendar. `.env` is git-ignored.
 
 ## Map

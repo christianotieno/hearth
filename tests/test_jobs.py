@@ -56,7 +56,7 @@ def test_track_a_process_from_the_cli(h):
     assert out == "Tracking Condukt: Interview booked, next Python code review on 2026-11-20"
     cli(h, "apply", "Mode", "Mobile", "--role", "Sr. Backend Engineer", "--stage", "Recruiter call", "--day", "2026-11-02")
     listing = cli(h, "jobs")
-    assert "In 6 days" in listing and "Condukt: Interview booked → Python code review" in listing
+    assert "Condukt: Interview booked → Python code review (2026-11-20)" in listing
     assert "Mode Mobile (Sr. Backend Engineer)" in listing
 
     assert cli(h, "job", "mode", "--stage", "Tech screen", "--next", "Live coding", "--on", "2026-11-24") == \

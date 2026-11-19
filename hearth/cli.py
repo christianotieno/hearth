@@ -28,6 +28,14 @@ just as if someone had tapped the button. Point it elsewhere with HEARTH_URL.
                                 (no options: you checked in, so it isn't stale)
     offer COMPANY               an offer came
     closed COMPANY [--note WHY] the process ended
+    money [--month YYYY-MM]     the month: in, out, net, each category against its budget (this Mac only)
+    import FILE                 read a bank CSV export (Millennium BCP / ActivoBank); lines already in are skipped
+    sort                        what's waiting to be sorted, grouped by payee
+    sort PAYEE --as CATEGORY    sort everything from that payee, now and in every future import
+    spent AMOUNT CATEGORY [--note N] [--day D]   money out by hand (cash, MB WAY to a friend)
+    earned AMOUNT CATEGORY [--note N] [--day D]  money in by hand
+    budget CATEGORY AMOUNT|none set a category's monthly limit (or add the category: --new [--kind in|out|move])
+    bills                       recurring payments Hearth has spotted: bills and subscriptions
     kids                        the children: growth percentiles, check-ups and vaccines due, firsts
     kid NAME --born YYYY-MM-DD --sex boy|girl   add a child
     measure [--weight KG] [--length CM] [--head CM] [--day D] [--kid K]   log a measurement
@@ -53,6 +61,7 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from .config import load_settings
+from .money import cents, euros, payee
 from .status import events_between, order_status, sorted_orders, sorted_waits, wait_status  # noqa: F401 (re-exported)
 
 
@@ -177,6 +186,21 @@ class Hearth:
 
     def review(self) -> dict:
         return self.call("GET", "/api/review")
+
+    def money(self, month: str | None = None) -> dict:
+        return self.call("GET", "/api/money" + (f"?month={month}" if month else ""))
+
+    def import_csv(self, raw: bytes) -> dict:
+        try:
+            res = self.http.post("/api/money/import", content=raw, headers={"content-type": "text/csv"})
+        except httpx.ConnectError:
+            raise Oops(f"Hearth isn't answering at {self.http.base_url}. Is it running?") from None
+        if res.status_code >= 400:
+            raise Oops(f"Hearth couldn't read that file: {res.json().get('detail', res.text[:200])}")
+        return res.json()
+
+    def cat(self, name: str) -> dict:
+        return find(self.money()["cats"], name, "name", "category")
 
     def kids(self) -> dict:
         return self.call("GET", "/api/kids")
@@ -323,11 +347,74 @@ def show_review(r: dict) -> list[str]:
     lines += section("Launch goals", [f"  {g['name']}: {g['label']}" + ("" if g["week"] else " · nothing logged this week")
                                       for g in r["goals"]], "all on pace")
     lines += section("Gates", [f"  {'Overdue' if g['late'] else 'By'} {g['due']}  {g['name']}" for g in r["gates"]], "none due in 30 days")
+    mo = r.get("money")
+    if mo:
+        lines += section("Money", [
+            f"  This month so far: in {euros(mo['in'])}, out {euros(mo['out'])}, net {euros(mo['net'], True)}",
+            *[f"  Over: {c['name']} · {c['label']}" for c in mo["over"]],
+            *[f"  Fast: {c['name']} · {c['label']}" for c in mo["ahead"]],
+            *([f"  {mo['unsorted']} to sort"] if mo["unsorted"] else []),
+            *([f"  Import the bank export (last: {mo['last_import'] or 'never'})"] if mo["import_due"] else []),
+        ], "")
     if r["care"]:
         lines += section("Check-ups and vaccines", [f"  {c['label']:<14} {c['child']}: {c['name']}" for c in r["care"]], "")
     lines += section("The week ahead", [
         f"  {short_day(e['start'])}{'' if e['allDay'] else ' ' + e['start'][11:16]}  {e['title']}" for e in r["ahead"]],
         "nothing on the calendar")
+    return lines
+
+
+def show_money(m: dict) -> list[str]:
+    first = date.fromisoformat(m["month"] + "-01")
+    lines = [f"{first.strftime('%B %Y')}: in {euros(m['in'])}, out {euros(m['out'])}, net {euros(m['net'], True)}"]
+    if m["budget"]:
+        lines.append(f"Budget: {euros(m['budget_spent'])} of {euros(m['budget'])} spent, "
+                     f"{round(m['share'] * 100)}% of the month gone")
+    for kind, title in (("out", "Spending"), ("in", "Coming in")):
+        rows = [c for c in m["cats"] if c["kind"] == kind and (c["total"] or c["limit_cents"])]
+        lines += ["", title]
+        for c in rows:
+            limit = f" of {euros(c['limit_cents'])}" if c["limit_cents"] else ""
+            note = f" · {c['pace']['label']}" if c["pace"]["label"] else ""
+            flag = "!" if c["pace"]["state"] == "over" else "~" if c["pace"]["state"] == "ahead" else " "
+            lines.append(f" {flag}{c['name']:<16} {euros(c['total'])}{limit}{note}")
+        if not rows:
+            lines.append("  nothing yet")
+    if m["unsorted"]:
+        lines += ["", f"To sort ({len(m['unsorted'])}): run `sort`"]
+    if m["biggest"]:
+        lines += ["", "Biggest", *[f"  {short_day(t['day'])}  {euros(t['amount_cents']):>10}  {t['text']}" for t in m["biggest"]]]
+    lines += ["", f"Last bank import: {m['last_import'] or 'never'}"]
+    return lines
+
+
+def show_unsorted(m: dict, everything: list[dict]) -> list[str]:
+    groups: dict[str, list[dict]] = {}
+    for t in everything:
+        if t["cat"] is None:
+            groups.setdefault(payee(t["text"]), []).append(t)
+    if not groups:
+        return ["Everything is sorted."]
+    lines = [f"{sum(len(g) for g in groups.values())} to sort. `sort PAYEE --as CATEGORY` sorts each group for good:", ""]
+    for key, rows in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        total = sum(t["amount_cents"] for t in rows)
+        lines.append(f"  {key:<28} {len(rows):>3}×  {euros(total):>11}   e.g. {rows[0]['text']}")
+    names = ", ".join(c["name"] for c in m["cats"])
+    return lines + ["", f"Categories: {names}"]
+
+
+def show_bills(rows: list[dict]) -> list[str]:
+    live = [r for r in rows if not r["stopped"]]
+    if not live:
+        return ["No recurring payments spotted yet (they show once a payee appears in two months)."]
+    total = sum(r["amount_cents"] * 30 / r["every"] for r in live if r["every"])
+    lines = [f"About {euros(round(-total))} a month in recurring payments:", ""]
+    for r in live:
+        lines.append(f"  next {short_day(r['next'])}  {euros(r['amount_cents']):>10}  every ~{r['every']}d  "
+                     f"{r['payee']}" + (f" ({r['cat']})" if r["cat"] else ""))
+    stopped = [r for r in rows if r["stopped"]]
+    if stopped:
+        lines += ["", "Seem to have stopped: " + ", ".join(r["payee"] for r in stopped)]
     return lines
 
 
@@ -471,6 +558,53 @@ def run(h: Hearth, args) -> str:
         fields = {"state": "closed", **({"note": args.note} if args.note else {})}
         j = h.move_job(" ".join(args.company), fields)
         return f"Closed: {j['company']}"
+    if args.cmd == "money":
+        m = h.money(args.month)
+        return json.dumps(m, indent=2) if args.json else "\n".join(show_money(m))
+    if args.cmd == "import":
+        path = os.path.expanduser(args.file)
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            raise Oops(f"Can't read {path}: {e.strerror}") from None
+        r = h.import_csv(raw)
+        span = f" ({r['from']} to {r['to']})" if r["from"] else ""
+        return (f"Read {r['read']} lines{span}: added {r['added']}, skipped {r['skipped']} already in"
+                + (f", {r['unsorted']} to sort" if r["unsorted"] else ""))
+    if args.cmd == "sort":
+        m = h.money()
+        if not args.payee:
+            every = h.call("GET", "/api/money/unsorted")
+            return "\n".join(show_unsorted(m, every))
+        if not args.cat:
+            raise Oops("Say where it goes: sort PAYEE --as CATEGORY")
+        c = find(m["cats"], args.cat, "name", "category")
+        before = m["unsorted_all"]
+        rule = h.call("POST", "/api/money/rules", {"match": " ".join(args.payee), "cat": c["id"]})
+        n = before - h.money()["unsorted_all"]
+        return f"{rule['match']} → {c['name']}: sorted {n}, and future imports will be too"
+    if args.cmd in ("spent", "earned"):
+        try:
+            amount = abs(cents(args.amount))
+        except ValueError as e:
+            raise Oops(str(e)) from None
+        c = h.cat(" ".join(args.cat))
+        sign = -1 if args.cmd == "spent" else 1
+        t = h.call("POST", "/api/money/tx", {"amount_cents": sign * amount, "text": args.note or c["name"],
+                                              "cat": c["id"], "note": args.note or "", "day": args.day})
+        return f"{'Spent' if sign < 0 else 'Earned'} {euros(amount)} · {c['name']} ({t['day']})"
+    if args.cmd == "budget":
+        name = " ".join(args.cat)
+        limit = None if args.amount.lower() == "none" else abs(cents(args.amount))
+        if args.new:
+            c = h.call("POST", "/api/money/cats", {"name": name, "kind": args.kind, "limit_cents": limit})
+        else:
+            c = h.call("PATCH", f"/api/money/cats/{h.cat(name)['id']}", {"limit_cents": limit})
+        return f"{c['name']}: " + (f"{euros(c['limit_cents'])} a month" if c["limit_cents"] else "no limit")
+    if args.cmd == "bills":
+        rows = h.money()["recurring"]
+        return json.dumps(rows, indent=2) if args.json else "\n".join(show_bills(rows))
     if args.cmd == "kids":
         st = h.kids()
         return json.dumps(st, indent=2) if args.json else "\n".join(show_kids(st))
@@ -572,6 +706,25 @@ def parser() -> argparse.ArgumentParser:
     closed = sub.add_parser("closed")
     closed.add_argument("company", nargs="+")
     closed.add_argument("--note", help="why it ended")
+    mo = sub.add_parser("money")
+    mo.add_argument("--month", help="YYYY-MM (default this month)")
+    mo.add_argument("--json", action="store_true")
+    sub.add_parser("import").add_argument("file")
+    srt = sub.add_parser("sort")
+    srt.add_argument("payee", nargs="*")
+    srt.add_argument("--as", dest="cat")
+    for name in ("spent", "earned"):
+        mv = sub.add_parser(name)
+        mv.add_argument("amount")
+        mv.add_argument("cat", nargs="+")
+        mv.add_argument("--note")
+        mv.add_argument("--day", help="YYYY-MM-DD (default today)")
+    bud = sub.add_parser("budget")
+    bud.add_argument("cat", nargs="+")
+    bud.add_argument("amount", help="euros a month, or 'none'")
+    bud.add_argument("--new", action="store_true", help="add it as a new category")
+    bud.add_argument("--kind", choices=("out", "in", "move"), default="out")
+    sub.add_parser("bills").add_argument("--json", action="store_true")
     kid = sub.add_parser("kid")
     kid.add_argument("name", nargs="+")
     kid.add_argument("--born", required=True, help="YYYY-MM-DD")

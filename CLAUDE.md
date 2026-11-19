@@ -34,6 +34,13 @@ uv run python -m hearth.cli apply Ebury --role "Backend" --next "Recruiter call"
 uv run python -m hearth.cli job condukt --stage "Final round" --next "Onsite" --on 2026-12-02
 uv run python -m hearth.cli closed velv --note "Role filled"
 uv run python -m hearth.cli offer condukt
+uv run python -m hearth.cli money                       # this month against the budget (on the mini only)
+uv run python -m hearth.cli import ~/Downloads/movimentos.csv   # Millennium BCP export; repeats are skipped
+uv run python -m hearth.cli sort                        # unsorted lines, grouped by payee
+uv run python -m hearth.cli sort CONTINENTE --as Groceries      # sorts them now and in every future import
+uv run python -m hearth.cli spent 12,50 "Eating out" --note "Pastéis"
+uv run python -m hearth.cli budget Groceries 450        # monthly limit; --new to add a category
+uv run python -m hearth.cli bills                       # recurring payments it has spotted
 ```
 
 Add `--json` to read commands when you need the full rows. If the CLI can't do something, add a command to `hearth/cli.py` (with a test in `tests/test_cli.py`) rather than writing to the database by hand. Never edit `data/hearth.db` while the service is running.
@@ -41,7 +48,7 @@ Add `--json` to read commands when you need the full rows. If the CLI can't do s
 ## House rules
 
 - Home is Porto. The time zone says Lisbon, but don't use Lisbon for weather, holidays or place names.
-- Hearth is shared: anyone on the home Wi-Fi sees it. Personal things (health, messages, social, GitHub) belong in `/control`, which only this Mac can open. Keep private things off shared pages.
+- Hearth is shared: anyone on the home Wi-Fi sees it. Personal things (health, money, messages, social, GitHub) belong in `/control`, which only this Mac can open. Keep private things off shared pages.
 - Ask before anything that reaches people outside the house: sending email, accepting or creating calendar invites, or sharing files.
 - Add, tick off and mark done freely when asked. Ask before deleting standing orders or people.
 

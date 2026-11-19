@@ -98,6 +98,7 @@ From the terminal: `hearth.cli kids`, `kid`, `measure`, `had`, `seen`, `ask`, `p
 | Card | Source | Setup |
 |---|---|---|
 | Launch | Personal goals, each with a number and a deadline, measured against a steady pace (a goal under 90% of that pace shows as behind), plus go/no-go gates. Log with **+1** or **Log…** here, or `hearth.cli log` | None |
+| Money | Each month's money in and out, every category against its monthly limit, measured against how much of the month has gone, plus bills and subscriptions it spots repeating. Lines you sort teach it rules, so the next import sorts itself | Export a CSV from Millennium online banking (Contas → Movimentos → Exportar), then **Import bank CSV…** here or `hearth.cli import ~/Downloads/file.csv`. Re-importing overlapping dates is safe: lines already in are skipped |
 | Command Centre | A link to the household plan, a Claude doc: priorities, money, jobs, papers | None |
 | GitHub | GitHub API: contribution calendar, streak, open PRs, reviews waiting, top repos and their views | Uses the `gh` login on this Mac, or `HEARTH_GITHUB_TOKEN` |
 | Advent of Code | Stars by day for the latest event, a private leaderboard, stars in every year, countdown to December. Fetched at most every 15 minutes | `HEARTH_AOC_SESSION` (the site's `session` cookie) and `HEARTH_AOC_LEADERBOARD` |

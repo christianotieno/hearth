@@ -575,6 +575,126 @@ $("#job-form").addEventListener("submit", async e => {
   } catch { toast("That didn't save. Try again."); }
 });
 
+/* ---------- Money ---------- */
+let money = null, moMonth = null;
+const eur = (c, sign) => `${c < 0 ? "−" : sign && c > 0 ? "+" : ""}€${(Math.abs(c) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const toCents = s => {
+  let t = String(s).replace(/[€\s]/g, "");
+  if (t.includes(",") && t.includes(".")) t = t.lastIndexOf(",") > t.lastIndexOf(".") ? t.replace(/\./g, "").replace(",", ".") : t.replace(/,/g, "");
+  else t = t.replace(",", ".");
+  const n = Number(t); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : null;
+};
+const monthName = m => new Date(`${m}-01T12:00`).toLocaleDateString([], { month: "long", year: "numeric" });
+const shiftMonth = (m, n) => { const d = new Date(`${m}-01T12:00`); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 7); };
+async function loadMoney() {
+  try { money = await call("GET", `/api/money${moMonth ? `?month=${moMonth}` : ""}`); moMonth = money.month; renderMoney(); }
+  catch { $("#mo-cats").innerHTML = `<li class="note">Can't load the money.</li>`; }
+}
+function catOptions(sel) {
+  const groups = [["out", "Spending"], ["in", "Coming in"], ["move", "Between accounts"]];
+  return `<option value="">Choose…</option>` + groups.map(([k, t]) => `<optgroup label="${t}">${money.cats.filter(c => c.kind === k)
+    .map(c => `<option value="${esc(c.id)}"${c.id === sel ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</optgroup>`).join("");
+}
+function renderMoney() {
+  const m = money, names = Object.fromEntries(m.cats.map(c => [c.id, c.name]));
+  const hot = m.unsorted_all + m.cats.filter(c => c.pace.state === "over").length;
+  $("#nav-money").textContent = hot || ""; $("#nav-money").className = `count ${hot ? "hot" : ""}`;
+  $("#mo-month").textContent = monthName(m.month);
+  $("#mo-next").disabled = m.month >= m.today.slice(0, 7);
+  $("#mo-sub").textContent = m.last_import ? `Bank last imported ${fmtDay(m.last_import)}` : "Import a bank CSV to start";
+  $("#mo-totals").innerHTML = [["In", m.in, ""], ["Out", m.out, ""], ["Net", m.net, m.net < 0 ? "neg" : "pos"]]
+    .map(([k, v, cls]) => `<div class="mo-total ${cls}"><span class="label">${k}</span><b>${eur(v, k === "Net")}</b></div>`).join("")
+    + (m.budget ? `<div class="mo-total"><span class="label">Budget</span><b>${eur(m.budget_spent)}</b><span class="small">of ${eur(m.budget)}</span></div>` : "");
+
+  const un = m.unsorted;
+  $("#mo-sort").innerHTML = un.length ? `<div class="sub-head"><span class="label">To sort</span><span class="hint">${un.length}${m.unsorted_all > un.length ? ` this month · ${m.unsorted_all} in all` : ""}</span></div>
+    <ul class="list mo-unsorted">${un.map(t => `<li class="item" data-id="${esc(t.id)}">
+      <span class="mo-line"><span class="mo-day">${fmtDay(t.day)}</span><span class="mo-text">${esc(t.text)}</span><span class="mo-amt${t.amount_cents > 0 ? " pos" : ""}">${eur(t.amount_cents, true)}</span></span>
+      <span class="mo-pick"><select aria-label="Category for ${esc(t.text)}">${catOptions(null)}</select>
+      <label class="hint"><input type="checkbox" checked> always</label></span></li>`).join("")}</ul>` : "";
+
+  const share = m.share, out = m.cats.filter(c => c.kind === "out" && (c.total || c.limit_cents));
+  const inc = m.cats.filter(c => c.kind === "in" && c.total);
+  const row = c => {
+    const fill = c.limit_cents ? Math.min(c.total / c.limit_cents, 1) : 0;
+    return `<li class="r" data-state="${c.pace.state}" data-id="${esc(c.id)}">
+      <div><div class="r-head"><span class="r-name">${esc(c.name)}</span></div>
+        <div class="r-meta"><span class="r-num">${eur(c.total)}</span>${c.limit_cents ? ` of ${eur(c.limit_cents)}` : c.kind === "out" ? ` · no limit` : ""}</div></div>
+      <div class="r-actions">${c.pace.label ? `<span class="pill">${esc(c.pace.label)}</span>` : ""}${c.kind === "out" ? `<button class="rbtn ghost" type="button" data-act="limit">Limit…</button>` : ""}</div>
+      ${c.limit_cents ? `<div class="gauge" aria-hidden="true"><i style="--fill:${fill.toFixed(3)}"></i><b class="pace" style="--pace:${share.toFixed(3)}" title="How much of the month has gone"></b></div>` : ""}
+    </li>`;
+  };
+  $("#mo-cats").innerHTML = (out.length || inc.length) ? out.map(row).join("") + (inc.length ? `<li class="mo-sep label">Coming in</li>` + inc.map(row).join("") : "")
+    : `<li class="note">Nothing this month yet. Import your Millennium export, or add cash below.</li>`;
+
+  $("#mo-cat").innerHTML = catOptions(null);
+  const bills = m.recurring.filter(b => !b.stopped);
+  const monthly = bills.reduce((s, b) => s + (b.every ? -b.amount_cents * 30 / b.every : 0), 0);
+  $("#mo-bills-sum").textContent = bills.length ? `Bills and subscriptions · about ${eur(Math.round(monthly))} a month` : "Bills and subscriptions";
+  $("#mo-bills").innerHTML = bills.length ? bills.map(b => `<li class="item"><span class="mo-line"><span class="mo-text">${esc(b.payee)}${b.cat ? ` <span class="small">${esc(b.cat)}</span>` : ""}</span>
+      <span class="mo-day">next ${fmtDay(b.next)}</span><span class="mo-amt">${eur(b.amount_cents)}</span></span></li>`).join("")
+    : `<li class="note">Payments that repeat show here once they appear in two months.</li>`;
+  $("#mo-tx-sum").textContent = `Every line in ${monthName(m.month).split(" ")[0]} (${m.tx.length})`;
+  $("#mo-tx").innerHTML = m.tx.length ? m.tx.map(t => `<li class="item" data-id="${esc(t.id)}"><span class="mo-line"><span class="mo-day">${fmtDay(t.day)}</span>
+      <span class="mo-text">${esc(t.note && t.note !== t.text ? `${t.text} · ${t.note}` : t.text)} <span class="small">${esc(names[t.cat] || "unsorted")}</span></span>
+      <span class="mo-amt${t.amount_cents > 0 ? " pos" : ""}">${eur(t.amount_cents, true)}</span></span>
+      ${t.source === "manual" ? `<button class="rbtn ghost" type="button" data-act="del" aria-label="Remove">Remove</button>` : ""}</li>`).join("")
+    : `<li class="note">No lines this month.</li>`;
+}
+$("#mo-prev").addEventListener("click", () => { moMonth = shiftMonth(moMonth, -1); loadMoney(); });
+$("#mo-next").addEventListener("click", () => { moMonth = shiftMonth(moMonth, 1); loadMoney(); });
+$("#mo-sort").addEventListener("change", async e => {
+  const sel = e.target.closest("select"); if (!sel || !sel.value) return;
+  const li = sel.closest(".item"), learn = li.querySelector("input[type=checkbox]").checked;
+  try {
+    await call("PATCH", `/api/money/tx/${li.dataset.id}`, { cat: sel.value, learn });
+    if (learn) toast("Sorted, and lines like it will sort themselves");
+    await loadMoney(); loadReview();
+  } catch { toast("That didn't save. Try again."); }
+});
+$("#mo-cats").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act=limit]"); if (!btn) return;
+  const li = btn.closest(".r"), c = money.cats.find(x => x.id === li.dataset.id);
+  const open = li.querySelector(".la-log"); if (open) return open.remove();
+  li.insertAdjacentHTML("beforeend", `<form class="la-log mo-limit"><input type="text" name="limit" inputmode="decimal" placeholder="Monthly limit in €, blank for none"
+    value="${c.limit_cents ? (c.limit_cents / 100).toFixed(2) : ""}" aria-label="Monthly limit"><button class="rbtn" type="submit">Save</button></form>`);
+  li.querySelector(".mo-limit input").focus();
+});
+$("#mo-cats").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, id = f.closest(".r").dataset.id, v = f.limit.value.trim();
+  const limit = v ? toCents(v) : null;
+  if (v && limit === null) return toast("That isn't an amount.");
+  try { await call("PATCH", `/api/money/cats/${id}`, { limit_cents: limit }); await loadMoney(); loadReview(); } catch { toast("That didn't save. Try again."); }
+});
+$("#mo-file").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file) return;
+  $("#mo-import").textContent = "Reading…";
+  try {
+    const res = await fetch("/api/money/import", { method: "POST", headers: { "Content-Type": "text/csv" }, body: await file.arrayBuffer() });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.detail || "Couldn't read that file");
+    $("#mo-import").textContent = `Added ${r.added}, skipped ${r.skipped} already in${r.unsorted ? `, ${r.unsorted} to sort` : ""}`;
+    moMonth = null; await loadMoney(); loadReview();
+  } catch (err) { $("#mo-import").textContent = ""; toast(err.message || "Couldn't read that file"); }
+  e.target.value = "";
+});
+$("#mo-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const amount = toCents($("#mo-amount").value), cat = $("#mo-cat").value || null, note = $("#mo-note").value.trim();
+  if (amount === null) return toast("That isn't an amount.");
+  const label = note || (money.cats.find(c => c.id === cat) || {}).name || "Cash";
+  try {
+    await call("POST", "/api/money/tx", { amount_cents: Number($("#mo-dir").value) * amount, text: label, cat, note });
+    e.target.reset(); toast(`Added ${eur(amount)}`); await loadMoney(); loadReview();
+  } catch { toast("That didn't save. Try again."); }
+});
+$("#mo-tx").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act=del]"); if (!btn) return;
+  if (!btn.classList.contains("armed")) { btn.classList.add("armed"); btn.textContent = "Remove it?"; setTimeout(() => { btn.classList.remove("armed"); btn.textContent = "Remove"; }, 3000); return; }
+  try { await call("DELETE", `/api/money/tx/${btn.closest(".item").dataset.id}`); await loadMoney(); loadReview(); } catch { toast("That didn't save. Try again."); }
+});
+
 /* ---------- Sunday review ---------- */
 async function loadReview() {
   try { renderReview(await call("GET", "/api/review")); } catch { $("#rv").innerHTML = `<p class="note">Can't gather the review.</p>`; }
@@ -605,6 +725,13 @@ function renderReview(r) {
       ...r.goals.map(g => rvRow(esc(g.name), esc(g.week ? g.label : `${g.label} · nothing logged this week`), true)),
       ...r.gates.map(g => rvRow(`Gate: ${esc(g.name)}`, `${g.late ? "Overdue · " : "By "}${fmtDay(g.due)}`, g.late)),
     ], "Goals on pace, no gates due in the next 30 days."),
+    ...(r.money ? [rvBlock("Money", [
+      rvRow(`This month: in ${eur(r.money.in)}, out ${eur(r.money.out)}`, eur(r.money.net, true), r.money.net < 0),
+      ...r.money.over.map(c => rvRow(`Over: ${esc(c.name)}`, esc(c.label), true)),
+      ...r.money.ahead.map(c => rvRow(`Spending fast: ${esc(c.name)}`, esc(c.label))),
+      ...(r.money.unsorted ? [rvRow(`<a href="#money">${plural(r.money.unsorted, "line")} to sort</a>`, "", true)] : []),
+      ...(r.money.import_due ? [rvRow("Import the bank export", r.money.last_import ? `last ${fmtDay(r.money.last_import)}` : "never")] : []),
+    ], "")] : []),
     ...(r.care.length ? [rvBlock("Check-ups and vaccines", r.care.map(c => rvRow(`${esc(c.child)}: ${esc(c.name)}`, esc(c.label))), "")] : []),
     rvBlock("The week ahead", r.ahead.map(e => rvRow(esc(e.title), `${when(e).toLocaleDateString([], { weekday: "short", day: "numeric" })}${e.allDay ? "" : ` ${hm(when(e))}`}`)), "Nothing on the calendar yet. Add next week's dates."),
   ].join("") + `<p class="note rv-foot">Then read the <a href="#plan">Command Centre</a> and update anything that changed.</p>`;
@@ -624,10 +751,10 @@ $("#refresh").addEventListener("click", () => { toast("Refreshing every source�
 const navLinks = [...document.querySelectorAll("nav a[href^='#']")];
 addEventListener("scroll", () => {
   let on = "launch";
-  for (const id of ["social", "messages", "network", "plan", "review", "aoc", "fitness", "health", "github", "jobs"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
+  for (const id of ["social", "messages", "network", "plan", "review", "aoc", "fitness", "health", "github", "money", "jobs"]) { const el = document.getElementById(id); if (el.getBoundingClientRect().top < innerHeight * .35) { on = id; break; } }
   navLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === `#${on}`));
 }, { passive: true });
-const loadMine = () => { loadLaunch(); loadJobs(); loadReview(); };
+const loadMine = () => { loadLaunch(); loadJobs(); loadMoney(); loadReview(); };
 load(); loadMine();
 setInterval(() => { load(); loadMine(); }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); loadMine(); } });

@@ -1,12 +1,12 @@
 """The Sunday review: what needs a look before the week turns over (personal, /control only).
 
 It gathers what Hearth already knows instead of asking you to re-read everything: chases that slipped,
-standing orders behind, job processes that moved or went quiet, launch goals off pace, and what's ahead.
+standing orders behind, job processes that moved or went quiet, launch goals off pace, money over budget or unsorted, and what's ahead.
 """
 
 from datetime import date, timedelta
 
-from . import jobs, launch
+from . import jobs, launch, money
 from .status import events_between, order_status, wait_status
 
 QUIET_WAIT = 30  # days with no chase date before a wait needs a look anyway
@@ -58,7 +58,10 @@ def build(store, events: list[dict], kids: list[dict], today: date) -> dict:
     ahead = [{"title": e["title"], "start": e["start"], "allDay": e["allDay"], "calendar": e.get("calendar", "")}
              for e in events_between(events, today + timedelta(days=1), week_end)]
 
-    needs = len(chase) + len(orders) + len(job_part["update"]) + len(goals) + sum(g["late"] for g in gates)
+    cash = money.review(store, today)
+
+    needs = (len(chase) + len(orders) + len(job_part["update"]) + len(goals) + sum(g["late"] for g in gates)
+             + len(cash["over"]) + (cash["unsorted"] > 0))
     return {"today": today.isoformat(), "week_start": monday.isoformat(), "needs": needs,
-            "chase": chase, "orders": orders, "jobs": job_part, "goals": goals, "gates": gates,
+            "chase": chase, "orders": orders, "jobs": job_part, "goals": goals, "gates": gates, "money": cash,
             "care": care, "ahead": ahead}

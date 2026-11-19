@@ -1,4 +1,4 @@
-"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, job processes, the children's growth and care, event checklists, found places and venues."""
+"""SQLite storage for household members, standing orders (rhythms), the supply list, things the house is waiting on, job processes, money, the children's growth and care, event checklists, found places and venues."""
 
 import json
 import secrets
@@ -76,6 +76,31 @@ CREATE TABLE IF NOT EXISTS jobs (
     note     TEXT NOT NULL DEFAULT '',
     at       INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS money_cats (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'out' CHECK (kind IN ('out', 'in', 'move')),  -- move = between own accounts
+    limit_cents INTEGER,        -- monthly budget; NULL = no limit
+    at          INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS money_rules (
+    id    TEXT PRIMARY KEY,
+    match TEXT NOT NULL UNIQUE, -- upper-case piece of the bank description, e.g. 'CONTINENTE'
+    cat   TEXT NOT NULL,
+    at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS money_tx (
+    id           TEXT PRIMARY KEY,
+    day          TEXT NOT NULL,     -- YYYY-MM-DD
+    amount_cents INTEGER NOT NULL,  -- negative = money out
+    text         TEXT NOT NULL,     -- the bank's description, or what you typed
+    cat          TEXT,              -- money_cats.id; NULL = not sorted yet
+    note         TEXT NOT NULL DEFAULT '',
+    source       TEXT NOT NULL DEFAULT 'manual',  -- 'csv' or 'manual'
+    fp           TEXT UNIQUE,       -- day|amount|text|n for imports: the same line never comes in twice
+    at           INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS money_tx_day ON money_tx (day);
 CREATE TABLE IF NOT EXISTS kids (
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL,
@@ -175,10 +200,18 @@ TABLES = {
     "goals": ("name", "unit", "target", "start", "due"),
     "gates": ("name", "due", "done"),
     "jobs": ("company", "role", "stage", "state", "next", "next_day", "applied", "touched", "note"),
+    "money_cats": ("name", "kind", "limit_cents"),
+    "money_rules": ("match", "cat"),
+    "money_tx": ("day", "amount_cents", "text", "cat", "note"),
     "kids": ("name", "born", "sex"),
     "firsts": ("day", "text", "code"),
     "questions": ("text", "asked"),
 }
+
+
+MONEY_CATS = [("Rent", "out"), ("Groceries", "out"), ("Baby", "out"), ("Utilities", "out"), ("Transport", "out"),
+              ("Eating out", "out"), ("Health", "out"), ("Subscriptions", "out"), ("Other", "out"),
+              ("Salary", "in"), ("Other income", "in"), ("Transfers", "move")]
 
 
 def new_id() -> str:
@@ -213,6 +246,10 @@ class Store:
         have = {r[1] for r in self._conn.execute("PRAGMA table_info(firsts)")}
         if "code" not in have:
             self._conn.execute("ALTER TABLE firsts ADD COLUMN code TEXT")
+        if not self._conn.execute("SELECT 1 FROM money_cats LIMIT 1").fetchone():
+            for name, kind in MONEY_CATS:
+                self._conn.execute("INSERT INTO money_cats (id, name, kind, limit_cents, at) VALUES (?, ?, ?, NULL, ?)",
+                                   (new_id(), name, kind, now_ms()))
         self._conn.commit()
 
     def _rows(self, sql: str, args=()) -> list[dict]:
@@ -322,6 +359,42 @@ class Store:
                     "VALUES (:id, :company, :role, :stage, :state, :next, :next_day, :applied, :touched, :note, :at)", row)
         return row
 
+    # ---------- Money: what comes in and goes out, against a monthly budget (personal, /control only) ----------
+
+    def money_cats(self) -> list[dict]:
+        return self._rows("SELECT * FROM money_cats ORDER BY kind DESC, at")
+
+    def add_money_cat(self, name: str, kind: str = "out", limit_cents: int | None = None) -> dict:
+        row = {"id": new_id(), "name": name, "kind": kind, "limit_cents": limit_cents, "at": now_ms()}
+        self._write("INSERT INTO money_cats (id, name, kind, limit_cents, at) VALUES (:id, :name, :kind, :limit_cents, :at)", row)
+        return row
+
+    def money_rules(self) -> list[dict]:
+        return self._rows("SELECT * FROM money_rules ORDER BY match")
+
+    def set_money_rule(self, match: str, cat: str) -> dict:
+        row = {"id": new_id(), "match": match.upper(), "cat": cat, "at": now_ms()}
+        self._write("INSERT INTO money_rules (id, match, cat, at) VALUES (:id, :match, :cat, :at) "
+                    "ON CONFLICT (match) DO UPDATE SET cat = excluded.cat", row)
+        return self._rows("SELECT * FROM money_rules WHERE match = ?", (row["match"],))[0]
+
+    def money_tx(self, since: str = "0000-00-00", until: str = "9999-99-99") -> list[dict]:
+        """Rows with since <= day < until, newest first."""
+        return self._rows("SELECT * FROM money_tx WHERE day >= ? AND day < ? ORDER BY day DESC, at DESC", (since, until))
+
+    def add_tx(self, day: str, amount_cents: int, text: str, cat: str | None = None, note: str = "",
+               source: str = "manual", fp: str | None = None) -> dict | None:
+        """Adds one movement; None when an imported line with this fingerprint is already in."""
+        row = {"id": new_id(), "day": day, "amount_cents": amount_cents, "text": text, "cat": cat, "note": note,
+               "source": source, "fp": fp, "at": now_ms()}
+        added = self._write("INSERT OR IGNORE INTO money_tx (id, day, amount_cents, text, cat, note, source, fp, at) "
+                            "VALUES (:id, :day, :amount_cents, :text, :cat, :note, :source, :fp, :at)", row)
+        return row if added else None
+
+    def last_import(self) -> str | None:
+        rows = self._rows("SELECT MAX(at) AS at FROM money_tx WHERE source = 'csv'")
+        return time.strftime("%Y-%m-%d", time.localtime(rows[0]["at"] / 1000)) if rows[0]["at"] else None
+
     # ---------- Children: growth, check-ups and vaccines, firsts (shared with the household) ----------
 
     def kids(self) -> list[dict]:
@@ -401,6 +474,9 @@ class Store:
             self._write("DELETE FROM checks_done WHERE check_id = ?", (row_id,))
         if table == "goals":
             self._write("DELETE FROM goal_log WHERE goal = ?", (row_id,))
+        if table == "money_cats":
+            self._write("UPDATE money_tx SET cat = NULL WHERE cat = ?", (row_id,))
+            self._write("DELETE FROM money_rules WHERE cat = ?", (row_id,))
         if table == "kids":
             for child in ("growth", "care", "firsts", "questions"):
                 self._write(f"DELETE FROM {child} WHERE kid = ?", (row_id,))

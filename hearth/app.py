@@ -9,13 +9,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from urllib.parse import quote
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import jobs, kids, launch, milestones, review
+from . import jobs, kids, launch, milestones, money, review
 from .calendar import CalendarFeed
 from .config import Settings, load_settings
 from .control import ControlRoom
@@ -259,6 +259,43 @@ class JobPatch(BaseModel):
     next_day: str | None = Field(default=None, pattern=DATE)
     applied: str | None = Field(default=None, pattern=DATE)
     note: str | None = Field(default=None, max_length=200)
+
+
+MONTH = r"^\d{4}-\d{2}$"
+
+
+class TxIn(BaseModel):
+    amount_cents: int  # negative = money out
+    text: str = Field(min_length=1, max_length=120)
+    cat: str | None = Field(default=None, max_length=40)
+    note: str = Field(default="", max_length=200)
+    day: str | None = Field(default=None, pattern=DATE)  # default: today
+
+
+class TxPatch(BaseModel):
+    cat: str | None = Field(default=None, max_length=40)
+    note: str | None = Field(default=None, max_length=200)
+    day: str | None = Field(default=None, pattern=DATE)
+    amount_cents: int | None = None
+    text: str | None = Field(default=None, min_length=1, max_length=120)
+    learn: bool = False  # also sort every future line from this payee the same way
+
+
+class CatIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    kind: Literal["out", "in", "move"] = "out"
+    limit_cents: int | None = Field(default=None, ge=0)
+
+
+class CatPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=40)
+    kind: Literal["out", "in", "move"] | None = None
+    limit_cents: int | None = Field(default=None, ge=0)
+
+
+class RuleIn(BaseModel):
+    match: str = Field(min_length=2, max_length=60)
+    cat: str = Field(max_length=40)
 
 
 class ModeIn(BaseModel):
@@ -826,6 +863,87 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     @app.delete("/api/jobs/{row_id}", dependencies=[Depends(local_only)])
     def delete_job(row_id: str):
         must(store.delete("jobs", row_id) or None, "job")
+        return {"ok": True}
+
+    # ---------- Money: in, out and the monthly budget. This Mac only. ----------
+
+    def known_cat(cat: str | None):
+        if cat is not None and not store.get("money_cats", cat):
+            raise HTTPException(422, "No such category")
+
+    @app.get("/api/money", dependencies=[Depends(local_only)])
+    def money_get(month: str | None = Query(default=None, pattern=MONTH)):
+        return money.snapshot(store, month, datetime.now(settings.tz).date())
+
+    @app.get("/api/money/unsorted", dependencies=[Depends(local_only)])
+    def money_unsorted():
+        return [t for t in store.money_tx() if t["cat"] is None]
+
+    @app.post("/api/money/import", dependencies=[Depends(local_only)])
+    async def money_import(request: Request):
+        raw = await request.body()
+        try:
+            rows = money.parse_bank(raw)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        rules = store.money_rules()
+        added = [store.add_tx(r["day"], r["amount_cents"], r["text"], money.categorise(r["text"], rules),
+                              source="csv", fp=r["fp"]) for r in rows]
+        added = [a for a in added if a]
+        return {"read": len(rows), "added": len(added), "skipped": len(rows) - len(added),
+                "unsorted": sum(1 for a in added if a["cat"] is None),
+                "from": rows[0]["day"] if rows else None, "to": rows[-1]["day"] if rows else None}
+
+    @app.post("/api/money/tx", status_code=201, dependencies=[Depends(local_only)])
+    def money_add(body: TxIn):
+        known_cat(body.cat)
+        return store.add_tx(body.day or today(), body.amount_cents, body.text.strip(),
+                            body.cat or money.categorise(body.text, store.money_rules()), body.note.strip())
+
+    @app.patch("/api/money/tx/{row_id}", dependencies=[Depends(local_only)])
+    def money_edit(row_id: str, body: TxPatch):
+        fields = body.model_dump(exclude_unset=True)
+        learn = fields.pop("learn", False)
+        known_cat(fields.get("cat"))
+        row = must(store.update("money_tx", row_id, fields), "transaction")
+        if learn and row["cat"]:
+            match = money.payee(row["text"])
+            store.set_money_rule(match, row["cat"])
+            for t in store.money_tx():  # sort what's already waiting from the same payee
+                if t["cat"] is None and match in t["text"].upper():
+                    store.update("money_tx", t["id"], {"cat": row["cat"]})
+        return row
+
+    @app.delete("/api/money/tx/{row_id}", dependencies=[Depends(local_only)])
+    def money_delete(row_id: str):
+        must(store.delete("money_tx", row_id) or None, "transaction")
+        return {"ok": True}
+
+    @app.post("/api/money/cats", status_code=201, dependencies=[Depends(local_only)])
+    def money_cat_add(body: CatIn):
+        return store.add_money_cat(body.name.strip(), body.kind, body.limit_cents)
+
+    @app.patch("/api/money/cats/{row_id}", dependencies=[Depends(local_only)])
+    def money_cat_edit(row_id: str, body: CatPatch):
+        return must(store.update("money_cats", row_id, body.model_dump(exclude_unset=True)), "category")
+
+    @app.delete("/api/money/cats/{row_id}", dependencies=[Depends(local_only)])
+    def money_cat_delete(row_id: str):
+        must(store.delete("money_cats", row_id) or None, "category")
+        return {"ok": True}
+
+    @app.post("/api/money/rules", status_code=201, dependencies=[Depends(local_only)])
+    def money_rule_add(body: RuleIn):
+        known_cat(body.cat)
+        rule = store.set_money_rule(body.match.strip(), body.cat)
+        for t in store.money_tx():
+            if t["cat"] is None and rule["match"] in t["text"].upper():
+                store.update("money_tx", t["id"], {"cat": rule["cat"]})
+        return rule
+
+    @app.delete("/api/money/rules/{row_id}", dependencies=[Depends(local_only)])
+    def money_rule_delete(row_id: str):
+        must(store.delete("money_rules", row_id) or None, "rule")
         return {"ok": True}
 
     # ---------- The Sunday review: what needs a look, gathered from everything above. This Mac only. ----------

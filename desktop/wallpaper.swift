@@ -1,6 +1,8 @@
 // Draws the Hearth desktop wallpaper: a warm near-black mesh of copper, ember and amber light across
 // the whole screen, and the brand (H mark, HEARTH, the copper-ruled sub-label) settled in the bottom left.
-// Usage: swiftc -O -o wallpaper desktop/wallpaper.swift && ./wallpaper OUT.png [WIDTH HEIGHT]   (defaults to 3456x2234)
+// Usage: swiftc -O -o wallpaper desktop/wallpaper.swift && ./wallpaper OUT.png [WIDTH HEIGHT [BOTTOM [SCALE]]]   (defaults to 3456x2234)
+// BOTTOM: pixels from the bottom edge to the brand, e.g. to tuck it under desktop panels on a portrait monitor.
+// SCALE: the brand's size relative to the default, e.g. 0.65 on a narrow portrait monitor.
 import AppKit
 
 let args = CommandLine.arguments
@@ -47,7 +49,9 @@ do {
 
 let u = h / 2234                                   // 1 at the 16" panel's native height
 let margin = 128 * u
-let marginY = H > W ? h * 0.17 : margin            // portrait: clear of the iPhone's lock screen buttons and dock
+let b = u * (args.count >= 6 ? CGFloat(Double(args[5])!) : 1)  // brand scale
+let marginY = args.count >= 5 ? CGFloat(Double(args[4])!)
+    : H > W ? h * 0.17 : margin                    // portrait: clear of the iPhone's lock screen buttons and dock
 
 // Mesh: a hairline grid anchored on the brand's margin, heavier every fourth line with a cross where
 // those meet, faded out toward the edges so it reads as light on a surface rather than a ruled sheet.
@@ -105,7 +109,7 @@ func michroma(_ size: CGFloat) -> NSFont {
     }
     return font
 }
-let logoFont = michroma(58 * u), labelFont = michroma(17 * u)
+let logoFont = michroma(58 * b), labelFont = michroma(17 * b)
 // Michroma has one weight: a negative stroke width fills the letters and thickens their outline.
 func text(_ s: String, _ font: NSFont, _ hex: UInt32, _ tracking: CGFloat, weight: CGFloat) -> NSAttributedString {
     NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: rgb(hex), .kern: font.pointSize * tracking, .strokeColor: rgb(hex), .strokeWidth: -weight])
@@ -120,8 +124,8 @@ let logo = text("HEARTH", logoFont, INK, 0.42, weight: 6)
 let sub1 = text("HOME SYSTEMS", labelFont, INK, 0.16, weight: 3)
 let sub2 = text("HRTH-01 / HOME", labelFont, DIM, 0.16, weight: 3)
 let lineH = labelFont.ascender - labelFont.descender
-let subGap = 6 * u, subH = lineH * 2 + subGap
-let blockGap = 22 * u, capH = logoFont.capHeight
+let subGap = 6 * b, subH = lineH * 2 + subGap
+let blockGap = 22 * b, capH = logoFont.capHeight
 let blockH = subH + blockGap + capH                // from the sub-label's bottom to the logo's cap line
 
 // H mark (static/icon.svg geometry, 64-unit grid, y down), sized so the H stems span the text block.
@@ -136,10 +140,10 @@ for (x, y, mw, mh) in [(18, 18, 6, 28), (40, 18, 6, 28), (24, 29, 16, 6)] as [(C
 
 let textX = markX + 58 * k
 // Logo: baseline sits on the top of the block, so its cap line meets the H's top.
-draw(logo, x: textX - 2 * u, y: marginY + subH + blockGap + logoFont.descender, alpha: 0.9)
+draw(logo, x: textX - 2 * b, y: marginY + subH + blockGap + logoFont.descender, alpha: 0.9)
 // Sub-label: copper 2px rule on the left, as .brand-sub.
-rgb(COPPER).setFill(); CGRect(x: textX, y: marginY, width: 4 * u, height: subH).fill()
-let subX = textX + 22 * u
+rgb(COPPER).setFill(); CGRect(x: textX, y: marginY, width: 4 * b, height: subH).fill()
+let subX = textX + 22 * b
 draw(sub2, x: subX, y: marginY, alpha: 0.55)
 draw(sub1, x: subX, y: marginY + lineH + subGap, alpha: 0.78)
 NSGraphicsContext.current = nil
